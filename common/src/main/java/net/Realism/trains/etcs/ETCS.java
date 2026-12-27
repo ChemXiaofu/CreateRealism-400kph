@@ -371,7 +371,10 @@ public class ETCS {
         posestack.pushPose();
         posestack.translate(xPos + 145, yPos + 125, 0);
 
-        float rotationRadians = ETCStools.calculateNeedleRotation(train.speed) * (float)(Math.PI / 180);
+        // STM systems (PZB/LZB, TVM430, CBTC) are metric only: their dials always use km/h,
+        // whatever the ETCS unit preference is.
+        boolean useMph = stmMode.isEtcs() && RealismConfig.CLIENT.ETCSMPH.get();
+        float rotationRadians = ETCStools.calculateNeedleRotation(train.speed, useMph) * (float)(Math.PI / 180);
         posestack.mulPose(Axis.ZP.rotation(rotationRadians));
         posestack.translate(-24, -89, 0);
 
@@ -386,7 +389,7 @@ public class ETCS {
         //Render the speedometer label
         posestack.pushPose();
         posestack.translate(xPos + 21, yPos + 221, 0);
-        if(RealismConfig.CLIENT.ETCSMPH.get()) {
+        if(useMph) {
             RenderSystem.setShaderTexture(0, new ResourceLocation("realism:textures/mph.png"));
             graphics.blit(new ResourceLocation("realism:textures/mph.png"),
                     0, 0,   // screen position
@@ -499,6 +502,9 @@ public class ETCS {
         }
         renderStmModeIndicator(graphics, xPos, yPos, mode);
         renderMessages(graphics, xPos, yPos);
+        // The target station panel sits below the blanked planning area and is not ETCS-only
+        // supervision art: keep the destination / next-station info visible in STM modes.
+        renderTargetPanel(graphics, posestack, xPos, yPos);
     }
 
     // ------------------------------------------------------------------ TVM430 (STM France)

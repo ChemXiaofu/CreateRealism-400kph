@@ -337,8 +337,10 @@ public class ETCSGui extends DLWindow {
         ETCSsounds.playBeepSound();
     }
 
-    /** Speedometer label: switches the whole DMI between km/h and mph. */
+    /** Speedometer label: switches the whole DMI between km/h and mph (ETCS only; STM is metric). */
     private void toggleSpeedUnit() {
+        ETCS etcs = etcs();
+        if (etcs != null && !etcs.getActiveStmMode().isEtcs()) return;
         RealismConfig.CLIENT.ETCSMPH.set(!RealismConfig.CLIENT.ETCSMPH.get());
         RealismConfig.CLIENT_SPEC.save();
         ETCSsounds.playBeepSound();

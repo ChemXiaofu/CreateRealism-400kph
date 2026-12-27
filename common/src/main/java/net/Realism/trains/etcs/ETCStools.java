@@ -19,8 +19,14 @@ public class ETCStools {
      * called at render time and never from the train tick.
      */
     public static float calculateNeedleRotation(double trainSpeed) {
+        return calculateNeedleRotation(trainSpeed, RealismConfig.CLIENT.ETCSMPH.get());
+    }
+
+    /**
+     * @param useMph true only for native ETCS; STM systems are metric only
+     */
+    public static float calculateNeedleRotation(double trainSpeed, boolean useMph) {
         float rotationDegrees;
-        boolean useMph = RealismConfig.CLIENT.ETCSMPH.get();
         float speed = Math.abs((float) trainSpeed * 20 * 3.6f);
         if (useMph){
             speed =  speed * 0.621371192f;
