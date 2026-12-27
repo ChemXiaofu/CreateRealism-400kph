@@ -6,6 +6,7 @@ import com.simibubi.create.content.trains.entity.TravellingPoint;
 import com.simibubi.create.content.trains.graph.TrackEdge;
 import com.simibubi.create.content.trains.graph.TrackNode;
 import com.simibubi.create.content.trains.signal.SignalBlock.SignalType;
+import com.simibubi.create.content.trains.signal.SignalBlockEntity.SignalState;
 import com.simibubi.create.content.trains.signal.SignalBoundary;
 import com.simibubi.create.content.trains.signal.SignalEdgeGroup;
 import com.simibubi.create.content.trains.signal.TrackEdgePoint;
@@ -156,11 +157,12 @@ public class SignalFinder {
 
                     boolean primary = entering.equals(signal.groups.getFirst());
                     boolean crossSignal = signal.types.get(primary) == SignalType.CROSS_SIGNAL;
-                    boolean occupied = movingBlock
+                    // A brass (cross) signal showing a stop aspect is never passable, in any mode.
+                    boolean occupied = isCrossSignalShowingStop(signal, primary) || (movingBlock
                             ? isOccupiedForMovingBlock(train, signal, nodes.getSecond(), entering,
                                     signalEdgeGroup, guidance)
                             : isOccupiedForScan(train, signalEdgeGroup,
-                                    signal.isForcedRed(nodes.getSecond()), guidance);
+                                    signal.isForcedRed(nodes.getSecond()), guidance));
 
                     boolean crossSignalTracked = trackingCrossSignal.getValue() != null;
 
@@ -228,6 +230,20 @@ public class SignalFinder {
     }
 
     /**
+     * True when the given side of a brass ({@link SignalType#CROSS_SIGNAL}) signal currently
+     * displays a stop aspect (steady red). Its displayed state is resolved from the chained
+     * signals protecting the crossing, siding or switches behind it, so it can be red for
+     * reasons a plain block-occupancy check does not see (e.g. another train on a diverging
+     * chained branch, or a block kept red only by moving-block separation). Such a signal
+     * must never be passed - it is treated as a hard stop target in every mode.
+     */
+    private static boolean isCrossSignalShowingStop(SignalBoundary signal, boolean primary) {
+        if (signal.types.get(primary) != SignalType.CROSS_SIGNAL)
+            return false;
+        return signal.cachedStates.get(primary) == SignalState.RED;
+    }
+
+    /**
      * Occupancy test for moving-block CBTC. Pure block separation (a block occupied by another
      * train) is not a stop target any more - the moving-block scout brakes towards the actual
      * train instead. What remains is everything that is not block separation:
@@ -237,6 +253,8 @@ public class SignalFinder {
      *       which keeps junction route locking intact;</li>
      *   <li>cross-signal (diamond crossing) protection actually occupied by another train.</li>
      * </ul>
+     * Brass signals displaying a stop aspect are handled separately by
+     * {@link #isCrossSignalShowingStop(SignalBoundary, boolean)}.
      */
     private static boolean isOccupiedForMovingBlock(Train train, SignalBoundary signal, TrackNode approachNode,
                                                     UUID groupId, SignalEdgeGroup group,
