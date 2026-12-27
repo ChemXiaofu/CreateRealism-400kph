@@ -120,7 +120,7 @@ public final class Cbtc {
         renderTargetSpeedAndDistance(graphics, font, xPos, yPos, limit, targetDistanceM);
         renderDial(graphics, font, xPos, yPos, speed, limit, recommended);
         renderStationNames(graphics, font, xPos, yPos, destination, nextStation);
-        renderModeLabels(graphics, font, xPos, yPos);
+        renderModeLabels(graphics, font, xPos, yPos, atoEnabled);
         renderBottomBar(graphics, font, xPos, yPos, dayTimeTicks, atoEnabled);
         if (!routeSettingsOpen) {
             renderMessageWindow(graphics, font, xPos, yPos);
@@ -264,10 +264,12 @@ public final class Cbtc {
         }
     }
 
-    /** 5区 CM-C, 12区 menu button, 13区 CM, 14区 CTC. */
-    private static void renderModeLabels(GuiGraphics graphics, Font font, int xPos, int yPos) {
-        drawCentered(graphics, font, "CM-C", xPos + 150, yPos + 324, 1.7f, COL_WHITE);
-        drawCentered(graphics, font, "CM", xPos + 476, yPos + 102, 2.2f, COL_WHITE);
+    /** 5区 highest preset mode, 12区 menu button, 13区 current mode, 14区 control level (CTC). */
+    private static void renderModeLabels(GuiGraphics graphics, Font font, int xPos, int yPos, boolean atoEnabled) {
+        // Under ATO the current mode is AM (automatic) and the highest preset is CBTC-level AM;
+        // manual CBTC driving shows CM / CM-C.
+        drawCentered(graphics, font, atoEnabled ? "AM-C" : "CM-C", xPos + 150, yPos + 324, 1.7f, COL_WHITE);
+        drawCentered(graphics, font, atoEnabled ? "AM" : "CM", xPos + 476, yPos + 102, 2.2f, COL_WHITE);
         drawCentered(graphics, font, "CTC", xPos + 476, yPos + 142, 1.9f, COL_WHITE);
 
         String menu = net.minecraft.network.chat.Component
