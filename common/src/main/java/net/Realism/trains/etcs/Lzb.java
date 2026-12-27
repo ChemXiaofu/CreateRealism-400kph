@@ -1,16 +1,11 @@
 package net.Realism.trains.etcs;
 
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.vertex.BufferBuilder;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.Tesselator;
-import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.renderer.GameRenderer;
-import org.joml.Matrix4f;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -29,8 +24,10 @@ import java.util.Locale;
  *   <li>allowed speed (Vsoll): a single red equilateral triangle on the dial rim at the live ETCS
  *       braking-curve value. No outer speed arc in LZB mode; the yellow marker on the real
  *       MFD is the AFB cruise speed and is not drawn;</li>
- *   <li>status tiles in the cell row under the dial: blue B (LZB ready) and red G
- *       (overspeed); the Ü lamp is a standalone round blue lamp outside the panel, upper-left.</li>
+ *   <li>status tile in the cell row under the dial: blue B (LZB ready) always; the red G
+ *       lamp has three states - off (not drawn at all, no grey placeholder), steady
+ *       (deceleration coming up) and blinking (decelerate now, combined with the warning
+ *       tone); the Ü lamp is a standalone round blue lamp outside the panel, upper-left.</li>
  * </ul>
  * Supervision is metric only and capped at {@link #MAX_SPEED_KMH}; overspeed only warns,
  * the mod never applies the brakes itself.
@@ -42,16 +39,31 @@ public final class Lzb {
     public static final int MAX_SPEED_KMH = 300;
     /** Target distance bar range in metres; beyond this the target is the current line maximum. */
     public static final double MAX_DISTANCE_M = 4000.0;
-    /** Speed above Vsoll that triggers the G lamp and the warning tone (km/h). */
+    /** Speed above Vsoll that triggers the blinking G lamp and the warning tone (km/h). */
     public static final double WARNING_MARGIN_KMH = 5.0;
+    /** Half period of the blinking G lamp (ms), same cadence as the TVM flashing indication. */
+    private static final long G_FLASH_HALF_PERIOD_MS = 450;
+
+    /**
+     * G (Geschwindigkeitsüberschreitung) lamp states. OFF draws nothing at all; STEADY
+     * (lit, red) warns that deceleration is coming up; FLASHING (red, blinking) demands
+     * immediate deceleration and is accompanied by the warning tone.
+     */
+    public enum GState { OFF, STEADY, FLASHING }
 
     // ---- dial art shift in the base texture (used by ETCS#renderDmi / #renderLzbDialShift) ----
-    /** Texture pixels the dial art moves right so the distance column fits on its left. */
-    public static final int DIAL_SHIFT = 30;
-    /** Source rect of the baked dial art inside the 536x401 zoom texture. */
-    public static final int DIAL_SRC_X = 44;
+    /**
+     * Texture pixels the dial art moves right so the distance column fits on its left. The
+     * dial compartment ends at the divider line x=277; the art reaches x=246 and the red
+     * marker sticks out to radius 113.5 from the dial centre, so the shift is capped at 16
+     * (246+16 = 262, marker at 300 km/h reaches x~274) to keep both left of the divider.
+     */
+    public static final int DIAL_SHIFT = 16;
+    /** Source rect of the baked dial art inside the 536x401 zoom texture (x 41..247 incl. the
+     *  dim horizontal line left of the dial at x 42-57). */
+    public static final int DIAL_SRC_X = 41;
     public static final int DIAL_SRC_Y = 20;
-    public static final int DIAL_SRC_W = 202;
+    public static final int DIAL_SRC_W = 206;
     public static final int DIAL_SRC_H = 192;
 
     // ---- distance column left of the dial ----
@@ -73,7 +85,7 @@ public final class Lzb {
     private static final int DIST_GAP = 2;
     private static final int DIST_OUTLINE = 1;
     /** Target speed is embedded in the lower part of the dial face, on the dial centre line. */
-    private static final int ZIEL_CENTER_X = 173;
+    private static final int ZIEL_CENTER_X = 161;
     private static final int ZIEL_CENTER_Y = 187;
     private static final int ZIEL_DIGIT_W = 10;
     private static final int ZIEL_DIGIT_H = 24;
@@ -86,10 +98,10 @@ public final class Lzb {
     private static final int U_LAMP_CY = 20;
     private static final int U_LAMP_R = 10;
 
-    // ---- square blue B (LZB ready) / red G (overspeed) tiles inside the cell frames under
-    // the dial. The bezel's cell frames are at x 60/122/151/180/242 and y 215/242: the 26 px
-    // squares sit in the frame interior (y 216-241), B against the left frame line x=60 and
-    // G against the right frame line x=242, so the frame lines stay visible ----
+    // ---- square blue B (LZB ready) / red G (overspeed, only while lit) tiles inside the cell
+    // frames under the dial. The bezel's cell frames are at x 60/122/151/180/242 and y 215/242:
+    // the 26 px squares sit in the frame interior (y 216-241), B against the left frame line
+    // x=60 and G against the right frame line x=242, so the frame lines stay visible ----
     private static final int TILE_SIZE = 26;
     private static final int TILE_Y0 = 216;
     private static final int TILE_Y1 = TILE_Y0 + TILE_SIZE;
@@ -99,25 +111,22 @@ public final class Lzb {
     private static final int TILE_G_X1 = 242;
 
     // ---- Vsoll marker on the dial (dial centre after the shift, same scale as the ETCS dial) ----
-    private static final float DIAL_CX = 173f;
+    private static final float DIAL_CX = 161f;
     private static final float DIAL_CY = 124f;
     /** Equilateral triangle (height 9, side 9 * 2 / sqrt(3) ~= 10.4), apex pointing inward. */
     private static final float MARK_APEX_R = 104f;
     private static final float MARK_BASE_R = 113f;
     private static final float MARK_HALF_W = 5.2f;
 
-    private static final int COL_GREY = 0xFF9AA0AA;
     private static final int COL_LABEL = 0xFFE8EBF2;
     private static final int COL_YELLOW = 0xFFFFD84A;
     private static final int COL_OUTLINE = 0xFF06080A;
-    private static final int COL_GREEN = 0xFF35E05A;
     private static final int COL_RED = 0xFFFF4040;
     private static final int COL_FRAME = 0xFF2B3648;
     private static final int COL_PLATE = 0xFF141B26;
     private static final int COL_TILE_BLUE = 0xFF00A2E8;
     private static final int COL_LAMP_BLUE = 0xFF00B4E8;
     private static final int COL_TILE_RED = 0xFFED1C24;
-    private static final int COL_TILE_OFF = 0xFF10151D;
 
     /** Seven-segment pattern per digit ('0'..'9'); '-' lights only the middle bar. */
     private static final String[] SEVEN_SEG = {
@@ -183,6 +192,24 @@ public final class Lzb {
     }
 
     /**
+     * G lamp state for the current situation.
+     * <ul>
+     *   <li>{@link GState#FLASHING}: actual speed is more than {@link #WARNING_MARGIN_KMH}
+     *       above the allowed speed - decelerate immediately;</li>
+     *   <li>{@link GState#STEADY}: not yet in the flashing range, but deceleration is coming
+     *       up - either the actual speed is already above the allowed speed (within the
+     *       margin), or the train is faster than the next target speed (a slower change point
+     *       is ahead, or the line limit has just dropped);</li>
+     *   <li>{@link GState#OFF}: nothing to warn about, the lamp stays dark (not drawn).</li>
+     * </ul>
+     */
+    public static GState gLamp(double actualKmh, double allowedKmh, Target target) {
+        if (actualKmh > allowedKmh + WARNING_MARGIN_KMH) return GState.FLASHING;
+        if (actualKmh > allowedKmh || actualKmh > target.speedKmh()) return GState.STEADY;
+        return GState.OFF;
+    }
+
+    /**
      * Draws the red Vsoll triangle on the speedometer rim at the allowed speed (dial centre
      * is {@link #DIAL_CX}/{@link #DIAL_CY} after the shift). This is the only marker on the
      * LZB dial; there is no outer speed arc and no yellow AFB marker.
@@ -238,16 +265,22 @@ public final class Lzb {
      * red G status tiles under the dial, the distance column and the target speed.
      */
     public static void render(GuiGraphics graphics, Font font, int xPos, int yPos,
-                              double allowedKmh, Target target, boolean overspeed) {
+                              double allowedKmh, Target target, GState gLamp) {
         // Standalone Ü lamp (LZB transmission active) outside the panel, upper-left.
         drawUlamp(graphics, font, xPos + U_LAMP_CX, yPos + U_LAMP_CY);
 
-        // Status tiles in the cell row under the dial: B (blue, LZB ready) and G (red when
-        // the train is travelling too fast, dark otherwise).
+        // Status tiles in the cell row under the dial: blue B is always lit (LZB ready). The
+        // red G lamp is drawn only when it is on: steady while deceleration is coming up,
+        // blinking (450 ms on/off) when the train must decelerate immediately. Off = nothing
+        // is drawn at all (no grey placeholder).
         drawTile(graphics, font, xPos + TILE_B_X0, yPos + TILE_Y0, xPos + TILE_B_X1, yPos + TILE_Y1,
-                "B", COL_TILE_BLUE, true);
-        drawTile(graphics, font, xPos + TILE_G_X0, yPos + TILE_Y0, xPos + TILE_G_X1, yPos + TILE_Y1,
-                "G", COL_TILE_RED, overspeed);
+                "B", COL_TILE_BLUE);
+        boolean gVisible = gLamp == GState.STEADY
+                || (gLamp == GState.FLASHING && ((System.currentTimeMillis() / G_FLASH_HALF_PERIOD_MS) & 1L) == 0L);
+        if (gVisible) {
+            drawTile(graphics, font, xPos + TILE_G_X0, yPos + TILE_Y0, xPos + TILE_G_X1, yPos + TILE_Y1,
+                    "G", COL_TILE_RED);
+        }
 
         // ---- distance column left of the dial ----
         String distText = target.far()
@@ -262,7 +295,8 @@ public final class Lzb {
         int yTop = yPos + BAR_TOP;
         int yBottom = yPos + BAR_BOTTOM;
         for (int i = 0; i < BAR_SCALE_M.length; i++) {
-            float tickY = barY(yBottom - yTop, i) + yTop;
+            // 0 m sits at the bottom of the bar, 4000 m at the top.
+            float tickY = yBottom - BAR_SCALE_FRAC[i] * (yBottom - yTop);
             String label = Integer.toString(BAR_SCALE_M[i]);
             drawRight(graphics, font, label, bx0 - 4, tickY - font.lineHeight * LABEL_SCALE / 2f,
                     LABEL_SCALE, COL_LABEL);
@@ -302,21 +336,10 @@ public final class Lzb {
         return 1f;
     }
 
-    /** Y coordinate of scale label {@code index} inside a bar of the given height. */
-    private static float barY(int barHeight, int index) {
-        return -BAR_SCALE_FRAC[index] * barHeight;
-    }
-
-    /** Square soft-key tile with a bold white letter, lit or dark. */
+    /** Square soft-key tile with a bold white letter (always lit). */
     private static void drawTile(GuiGraphics graphics, Font font, int x0, int y0, int x1, int y1,
-                                 String letter, int color, boolean lit) {
-        graphics.fill(x0, y0, x1, y1, lit ? color : COL_TILE_OFF);
-        if (!lit) {
-            graphics.fill(x0, y0, x1, y0 + 1, COL_FRAME);
-            graphics.fill(x0, y1 - 1, x1, y1, COL_FRAME);
-            graphics.fill(x0, y0, x0 + 1, y1, COL_FRAME);
-            graphics.fill(x1 - 1, y0, x1, y1, COL_FRAME);
-        }
+                                 String letter, int color) {
+        graphics.fill(x0, y0, x1, y1, color);
         float scale = 1.6f;
         float tw = font.width(letter) * scale;
         float th = font.lineHeight * scale;
@@ -324,7 +347,7 @@ public final class Lzb {
         pose.pushPose();
         pose.translate((x0 + x1) / 2f - tw / 2f, (y0 + y1) / 2f - th / 2f, 0f);
         pose.scale(scale, scale, 1f);
-        graphics.drawString(font, letter, 0, 0, lit ? 0xFFFFFFFF : COL_GREY, false);
+        graphics.drawString(font, letter, 0, 0, 0xFFFFFFFF, false);
         pose.popPose();
     }
 
@@ -356,94 +379,159 @@ public final class Lzb {
     /**
      * Draws a slanted seven-segment readout with a dark outline, built from chamfered bars
      * (octagons) that meet at the corners so each digit reads as one continuous stroke, as
-     * on the ICE 4 MFD. {@code leftX} is the left edge of the upright base box; the top
-     * leans right by {@code ITALIC * h}.
+     * on the ICE 4 MFD. {@code leftX} is the left edge of the upright base box (bottom of the
+     * digits); the top leans right by {@code ITALIC * h}.
+     *
+     * <p>The octagons are rasterised in Java into a small coverage grid (face plus every
+     * outline offset in the -outlineR..outlineR square) and each covered run is drawn with
+     * {@link GuiGraphics#fill}. The earlier Tesselator/vertex-buffer path with a sheared
+     * model matrix produced no visible pixels in-game, so the proven fill path is used.</p>
      */
     private static void drawSevenSegBlock(GuiGraphics graphics, float leftX, float topY, String text,
                                           int w, int h, int t, int gap, int outlineR, int color) {
-        PoseStack pose = graphics.pose();
-        pose.pushPose();
-        pose.translate(leftX + ITALIC * h, topY, 0f);
-        // Shear x' = x - ITALIC * y so the top of each digit leans right. PoseStack in this
-        // version only accepts Quaternions, so the shear is multiplied into a copy of the
-        // current pose matrix and passed straight to the vertex buffer.
-        Matrix4f shear = new Matrix4f().m01(-ITALIC);
-        Matrix4f matrix = new Matrix4f(pose.last().pose()).mul(shear);
+        List<float[][]> polys = new ArrayList<>();
+        float baseX = leftX + ITALIC * h;
+        for (int i = 0; i < text.length(); i++) {
+            appendDigitPolys(polys, text.charAt(i), baseX + i * (w + gap), topY, w, h, t);
+        }
+        if (polys.isEmpty()) return;
 
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
-        Tesselator tesselator = Tesselator.getInstance();
-        BufferBuilder buffer = tesselator.getBuilder();
-        buffer.begin(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION_COLOR);
-        for (int ox = -outlineR; ox <= outlineR; ox++) {
-            for (int oy = -outlineR; oy <= outlineR; oy++) {
-                if (ox == 0 && oy == 0) continue;
-                emitDigits(buffer, matrix, text, w, h, t, gap, ox, oy, COL_OUTLINE);
+        float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
+        float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (float[][] poly : polys) {
+            for (int i = 0; i < poly[0].length; i++) {
+                minX = Math.min(minX, poly[0][i]);
+                maxX = Math.max(maxX, poly[0][i]);
+                minY = Math.min(minY, poly[1][i]);
+                maxY = Math.max(maxY, poly[1][i]);
             }
         }
-        emitDigits(buffer, matrix, text, w, h, t, gap, 0, 0, color);
-        tesselator.end();
-        RenderSystem.disableBlend();
-        pose.popPose();
-    }
-
-    private static void emitDigits(BufferBuilder buffer, Matrix4f m, String text, int w, int h, int t,
-                                   int gap, float dx, float dy, int color) {
-        float r = ((color >> 16) & 0xFF) / 255f;
-        float g = ((color >> 8) & 0xFF) / 255f;
-        float b = (color & 0xFF) / 255f;
-        float a = ((color >>> 24) & 0xFF) / 255f;
-        float hw = h / 2f;
-        float bev = t / 2f;
-        for (int i = 0; i < text.length(); i++) {
-            float X = dx + i * (w + gap);
-            float Y = dy;
-            char c = text.charAt(i);
-            if (c == '1') {
-                // A single bar instead of two half segments: no notch in the middle.
-                emitOctagon(buffer, m, X + w - t, Y, X + w, Y + h, bev, r, g, b, a);
-                continue;
-            }
-            String segs;
-            if (c >= '0' && c <= '9') {
-                segs = SEVEN_SEG[c - '0'];
-            } else if (c == '-') {
-                segs = "g";
-            } else {
-                continue;
-            }
-            for (int s = 0; s < segs.length(); s++) {
-                switch (segs.charAt(s)) {
-                    case 'a' -> emitOctagon(buffer, m, X, Y, X + w, Y + t, bev, r, g, b, a);
-                    case 'g' -> emitOctagon(buffer, m, X, Y + hw - t / 2f, X + w, Y + hw + t / 2f, bev, r, g, b, a);
-                    case 'd' -> emitOctagon(buffer, m, X, Y + h - t, X + w, Y + h, bev, r, g, b, a);
-                    case 'b' -> emitOctagon(buffer, m, X + w - t, Y, X + w, Y + hw, bev, r, g, b, a);
-                    case 'c' -> emitOctagon(buffer, m, X + w - t, Y + hw, X + w, Y + h, bev, r, g, b, a);
-                    case 'f' -> emitOctagon(buffer, m, X, Y, X + t, Y + hw, bev, r, g, b, a);
-                    case 'e' -> emitOctagon(buffer, m, X, Y + hw, X + t, Y + h, bev, r, g, b, a);
-                    default -> { }
+        int gx0 = (int) Math.floor(minX) - outlineR - 1;
+        int gy0 = (int) Math.floor(minY) - outlineR - 1;
+        int cols = (int) Math.ceil(maxX) + outlineR + 1 - gx0 + 1;
+        int rows = (int) Math.ceil(maxY) + outlineR + 1 - gy0 + 1;
+        boolean[] cover = new boolean[cols * rows];
+        // 1) dark outline: every offset in the (2r+1)^2 square except the centre, in COL_OUTLINE.
+        if (outlineR > 0) {
+            for (int oy = -outlineR; oy <= outlineR; oy++) {
+                for (int ox = -outlineR; ox <= outlineR; ox++) {
+                    if (ox == 0 && oy == 0) continue;
+                    for (float[][] poly : polys) {
+                        markPolygon(cover, cols, rows, gx0, gy0, poly, ox, oy);
+                    }
                 }
             }
+            paintRuns(graphics, cover, cols, rows, gx0, gy0, COL_OUTLINE);
+        }
+        // 2) yellow face on top of the outline.
+        Arrays.fill(cover, false);
+        for (float[][] poly : polys) {
+            markPolygon(cover, cols, rows, gx0, gy0, poly, 0, 0);
+        }
+        paintRuns(graphics, cover, cols, rows, gx0, gy0, color);
+    }
+
+    /** Fills every covered run of the grid with one {@link GuiGraphics#fill} call per run. */
+    private static void paintRuns(GuiGraphics graphics, boolean[] cover, int cols, int rows,
+                                  int gx0, int gy0, int color) {
+        for (int r = 0; r < rows; r++) {
+            int c = 0;
+            while (c < cols) {
+                if (!cover[r * cols + c]) {
+                    c++;
+                    continue;
+                }
+                int start = c;
+                while (c < cols && cover[r * cols + c]) c++;
+                graphics.fill(gx0 + start, gy0 + r, gx0 + c, gy0 + r + 1, color);
+            }
         }
     }
 
-    /** Emits a rectangle with chamfered (45 degree) corners as a triangle fan. */
-    private static void emitOctagon(BufferBuilder buffer, Matrix4f m, float x0, float y0, float x1, float y1,
-                                    float bev, float r, float g, float b, float a) {
+    /** Adds the octagons of one seven-segment character, sheared and placed at (originX, topY). */
+    private static void appendDigitPolys(List<float[][]> out, char c, float originX, float topY,
+                                         int w, int h, int t) {
+        float hw = h / 2f;
+        float bev = t / 2f;
+        if (c == '1') {
+            // A single bar instead of two half segments: no notch in the middle.
+            addOctagon(out, originX, topY, w - t, 0, w, h, bev);
+            return;
+        }
+        String segs;
+        if (c >= '0' && c <= '9') {
+            segs = SEVEN_SEG[c - '0'];
+        } else if (c == '-') {
+            segs = "g";
+        } else {
+            return;
+        }
+        for (int s = 0; s < segs.length(); s++) {
+            switch (segs.charAt(s)) {
+                case 'a' -> addOctagon(out, originX, topY, 0, 0, w, t, bev);
+                case 'g' -> addOctagon(out, originX, topY, 0, hw - t / 2f, w, hw + t / 2f, bev);
+                case 'd' -> addOctagon(out, originX, topY, 0, h - t, w, h, bev);
+                case 'b' -> addOctagon(out, originX, topY, w - t, 0, w, hw, bev);
+                case 'c' -> addOctagon(out, originX, topY, w - t, hw, w, h, bev);
+                case 'f' -> addOctagon(out, originX, topY, 0, 0, t, hw, bev);
+                case 'e' -> addOctagon(out, originX, topY, 0, hw, t, h, bev);
+                default -> { }
+            }
+        }
+    }
+
+    /**
+     * Builds one chamfered rectangle (45 degree corners) in screen coordinates: the block is
+     * placed at ({@code originX}, {@code topY}) and sheared so x grows by ITALIC per pixel
+     * of height counted from the bottom (the top leans right).
+     */
+    private static void addOctagon(List<float[][]> out, float originX, float topY,
+                                   float x0, float y0, float x1, float y1, float bev) {
         float be = Math.min(bev, Math.min((x1 - x0) / 3f, (y1 - y0) / 3f));
-        float[] xs = {x0 + be, x1 - be, x1, x1, x1 - be, x0 + be, x0, x0};
-        float[] ys = {y0, y0, y0 + be, y1 - be, y1, y1, y1 - be, y0 + be};
-        for (int i = 1; i < 7; i++) {
-            vertex(buffer, m, xs[0], ys[0], r, g, b, a);
-            vertex(buffer, m, xs[i], ys[i], r, g, b, a);
-            vertex(buffer, m, xs[i + 1], ys[i + 1], r, g, b, a);
+        float[] lx = {x0 + be, x1 - be, x1, x1, x1 - be, x0 + be, x0, x0};
+        float[] ly = {y0, y0, y0 + be, y1 - be, y1, y1, y1 - be, y0 + be};
+        float[] sx = new float[8];
+        float[] sy = new float[8];
+        for (int i = 0; i < 8; i++) {
+            sx[i] = originX + lx[i] - ITALIC * ly[i];
+            sy[i] = topY + ly[i];
         }
+        out.add(new float[][]{sx, sy});
     }
 
-    private static void vertex(BufferBuilder buffer, Matrix4f m, float x, float y,
-                               float r, float g, float b, float a) {
-        buffer.vertex(m, x, y, 0f).color(r, g, b, a).endVertex();
+    /** Marks the pixels of a convex polygon shifted by ({@code dx}, {@code dy}) in the grid. */
+    private static void markPolygon(boolean[] lit, int cols, int rows, int gx0, int gy0,
+                                    float[][] poly, int dx, int dy) {
+        float[] xs = poly[0], ys = poly[1];
+        int n = xs.length;
+        float polyMinY = Float.MAX_VALUE, polyMaxY = -Float.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            polyMinY = Math.min(polyMinY, ys[i] + dy);
+            polyMaxY = Math.max(polyMaxY, ys[i] + dy);
+        }
+        int rStart = Math.max(0, (int) Math.floor(polyMinY) - gy0);
+        int rEnd = Math.min(rows, (int) Math.ceil(polyMaxY) - gy0);
+        for (int r = rStart; r < rEnd; r++) {
+            float py = gy0 + r + 0.5f - dy; // polygon-local scanline height
+            float xMin = Float.MAX_VALUE, xMax = -Float.MAX_VALUE;
+            boolean hit = false;
+            for (int i = 0; i < n; i++) {
+                int j = (i + 1) % n;
+                float y1 = ys[i], y2 = ys[j];
+                if ((py >= y1 && py < y2) || (py >= y2 && py < y1)) {
+                    float x = xs[i] + (xs[j] - xs[i]) * (py - y1) / (y2 - y1);
+                    xMin = Math.min(xMin, x);
+                    xMax = Math.max(xMax, x);
+                    hit = true;
+                }
+            }
+            if (!hit) continue;
+            int a = Math.max(0, Math.round(xMin) + dx - gx0);
+            int b = Math.min(cols, Math.round(xMax) + dx - gx0);
+            for (int c = a; c < b; c++) {
+                lit[r * cols + c] = true;
+            }
+        }
     }
 
     private static void drawRight(GuiGraphics graphics, Font font, String text, float rightX, float y,

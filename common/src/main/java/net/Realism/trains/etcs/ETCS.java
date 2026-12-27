@@ -516,13 +516,8 @@ public class ETCS {
             stopWarningLoop();
         }
         renderStmModeIndicator(graphics, xPos, yPos, mode);
-        if (mode.isPzbLzb()) {
-            // The ICE 4 MFD layout puts the big target speed under the dial, so the message
-            // window moves into the blanked planning area on the right.
-            renderMessages(graphics, xPos, yPos, 286, 140, 486, 236);
-        } else {
-            renderMessages(graphics, xPos, yPos);
-        }
+        // Message window stays in the same place as on ETCS (x61-243, y246-353) for every STM.
+        renderMessages(graphics, xPos, yPos);
         // The target station panel sits below the blanked planning area and is not ETCS-only
         // supervision art: keep the destination / next-station info visible in STM modes.
         renderTargetPanel(graphics, posestack, xPos, yPos);
@@ -543,22 +538,25 @@ public class ETCS {
         double currentMax = Lzb.currentMaxKmh(cachedSpeedLimits);
         Lzb.Target target = Lzb.target(currentMax, deadReckoned(distanceToSignal), cachedSpeedLimits);
 
-        boolean overspeed = actualSpeed > allowed + Lzb.WARNING_MARGIN_KMH;
-        if (overspeed) {
+        // G lamp: blinking = decelerate immediately (also raises the warning tone), steady =
+        // deceleration coming up, off = not drawn.
+        Lzb.GState gLamp = Lzb.gLamp(actualSpeed, allowed, target);
+        if (gLamp == Lzb.GState.FLASHING) {
             startWarningLoop();
         } else {
             stopWarningLoop();
         }
 
         Lzb.renderAllowedMarker(graphics, xPos, yPos, allowed);
-        Lzb.render(graphics, Minecraft.getInstance().font, xPos, yPos, allowed, target, overspeed);
+        Lzb.render(graphics, Minecraft.getInstance().font, xPos, yPos, allowed, target, gLamp);
     }
 
     /**
      * Moves the dial art baked into the ETCS bezel to the right by {@link Lzb#DIAL_SHIFT}:
      * blanks the original dial rect and blits the same region of the zoom texture at the
-     * shifted position. The right edge of the copied rect stops at x276 so the divider and
-     * the blanked planning area (x280-491) stay untouched.
+     * shifted position. The copied rect is x41-247 (the whole dial art, including the tick
+     * tips at x41-43 on the left) and lands on x57-263, so the divider at x277 and the
+     * blanked planning area (x280-491) stay untouched.
      */
     private void renderLzbDialShift(GuiGraphics graphics, int xPos, int yPos, int zoom) {
         ResourceLocation tex = new ResourceLocation(String.format("realism:textures/etcszoom%d.png", zoom));
