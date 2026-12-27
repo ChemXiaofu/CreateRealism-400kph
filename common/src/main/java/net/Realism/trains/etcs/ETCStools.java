@@ -28,13 +28,15 @@ public class ETCStools {
     public static float calculateNeedleRotation(double trainSpeed, boolean useMph) {
         float rotationDegrees;
         float speed = Math.abs((float) trainSpeed * 20 * 3.6f);
+        // ETCS supervises at most 400 km/h; clamp before the mph conversion so mph mode
+        // stops at the same 400 km/h point on the dial.
+        if (speed > 400f) {
+            speed = 400f;
+        }
         if (useMph){
             speed =  speed * 0.621371192f;
         }
-        // 400kph DMI dial scale: 0.9 deg/kmh up to 200, 0.5 deg/kmh up to the 420 end stop
-        if (speed > 420f) {
-            speed = 420f;
-        }
+        // 400kph DMI dial scale: 0.9 deg/kmh up to 200, 0.5 deg/kmh up to the 400 end stop
         if (speed <= 200f) {
             rotationDegrees = -151.5f + (0.9f) * speed;
         } else {
@@ -66,8 +68,8 @@ public class ETCStools {
         float startAngleRad = -233.5f * (float)(Math.PI / 180);
         float endAngleRad;
 
-        if(maxSpeed > 420) {
-            maxSpeed = 420;
+        if(maxSpeed > 400) {
+            maxSpeed = 400;
         }
         if(useMph) {
             maxSpeed =  (maxSpeed * 0.621371192);

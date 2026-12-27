@@ -132,7 +132,7 @@ public class ETCS {
     private long lastKeyPressTime = 0;
     private static final long KEY_COOLDOWN_MS = 300;
 
-    private int trackspeedlimit = 420;
+    private int trackspeedlimit = 400;
     public ETCS(Train train) {
         this.train = train;
     }
@@ -230,18 +230,19 @@ public class ETCS {
         } else {
             // Reset speed limits when Tramways isn't loaded
             cachedSpeedLimits = new ArrayList<>();
-            trackspeedlimit = 420;
+            trackspeedlimit = 400;
         }
 
         float distance = (float) s.getDistanceToClosestOccupiedSignal();
         float maxDeceleration = train.acceleration() * 2f * 400;
-        // CBTC supervises at most 160 km/h and LZB at most 300 km/h; the braking curve
-        // itself is the same ETCS calculation for both.
+        // Each system supervises its own ceiling: ETCS 400, TVM430 320, LZB 300, CBTC 160.
+        // The braking curve itself is the same ETCS calculation for all of them.
         StmMode activeMode = activeStmMode();
         int effectiveTrackLimit = switch (activeMode) {
             case CBTC -> Math.min(trackspeedlimit, Cbtc.MAX_SPEED_KMH);
             case STM_PZB_LZB -> Math.min(trackspeedlimit, Lzb.MAX_SPEED_KMH);
-            default -> trackspeedlimit;
+            case STM_FRANCE -> Math.min(trackspeedlimit, Tvm430.MAX_SPEED);
+            default -> Math.min(trackspeedlimit, 400);
         };
         updateBrakingDistances(effectiveTrackLimit,0);
         speedLimit = Math.min(calculateAllowedSpeed(distance, maxDeceleration, effectiveTrackLimit),
@@ -1978,11 +1979,11 @@ public class ETCS {
                 if (adjustedLimit < limitBasedSpeed) {
                     limitBasedSpeed = adjustedLimit;
                     distanctolimit = (int) speedLimit.distance();
-                    targetspeedlimit = (int) speedLimit.speedLimit();
+                    targetspeedlimit = Math.min(400, (int) speedLimit.speedLimit());
                 }
             }
             if(speedLimit.distance()<5){
-                trackspeedlimit = (int)speedLimit.speedLimit();
+                trackspeedlimit = Math.min(400, (int)speedLimit.speedLimit());
             }
 
         }

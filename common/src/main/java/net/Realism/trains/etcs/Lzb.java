@@ -179,7 +179,7 @@ public final class Lzb {
      * {@link #MAX_SPEED_KMH}. Mirrors the server's {@code trackspeedlimit} derivation.
      */
     public static double currentMaxKmh(List<ETCS.SpeedLimit> limits) {
-        double track = 420.0;
+        double track = 400.0;
         if (limits != null) {
             for (ETCS.SpeedLimit s : limits) {
                 if (s.distance() < 5) track = s.speedLimit();
@@ -263,9 +263,9 @@ public final class Lzb {
         fillTriangle(graphics, ax, ay, bx, by, ex, ey, COL_RED);
     }
 
-    /** Angle on the 400 km/h dial in degrees (0.9 deg/kmh up to 200, 0.5 up to 420). */
+    /** Angle on the 400 km/h dial in degrees (0.9 deg/kmh up to 200, 0.5 up to 400). */
     private static double dialAngleDeg(double speedKmh) {
-        double v = Math.max(0.0, Math.min(420.0, speedKmh));
+        double v = Math.max(0.0, Math.min(400.0, speedKmh));
         if (v <= 200.0) return -233.5 + 0.9 * v;
         return -53.5 + 0.5 * (v - 200.0);
     }
