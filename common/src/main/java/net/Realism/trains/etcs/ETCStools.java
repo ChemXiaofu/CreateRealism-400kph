@@ -25,14 +25,14 @@ public class ETCStools {
         if (useMph){
             speed =  speed * 0.621371192f;
         }
-        // 400kph DMI dial: 0..160 on the expanded arc, 160..420 compressed to the end stop
+        // 400kph DMI dial scale: 0.9 deg/kmh up to 200, 0.5 deg/kmh up to the 420 end stop
         if (speed > 420f) {
             speed = 420f;
         }
-        if (speed <= 160f) {
-            rotationDegrees = -151.5f + (1.134f) * speed;
+        if (speed <= 200f) {
+            rotationDegrees = -151.5f + (0.9f) * speed;
         } else {
-            rotationDegrees = 30f + ((0.4175f) * (speed - 160f));
+            rotationDegrees = 28.5f + (0.5f) * (speed - 200f);
         }
 
         return rotationDegrees;
@@ -59,10 +59,10 @@ public class ETCStools {
             maxSpeed =  (maxSpeed * 0.621371192);
         }
 
-        if (maxSpeed <= 160) {
-            endAngleRad = (float) ((-233.5f + (1.134f * maxSpeed)) * (float)(Math.PI / 180));
+        if (maxSpeed <= 200) {
+            endAngleRad = (float) ((-233.5f + (0.9f * maxSpeed)) * (float)(Math.PI / 180));
         } else {
-            endAngleRad = (float) ((-52.06f + (0.4175f * (maxSpeed - 160f))) * (float)(Math.PI / 180));
+            endAngleRad = (float) ((-53.5f + (0.5f * (maxSpeed - 200f))) * (float)(Math.PI / 180));
         }
 
         // Extract color components
