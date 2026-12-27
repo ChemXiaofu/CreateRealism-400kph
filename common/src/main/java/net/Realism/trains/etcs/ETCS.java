@@ -440,32 +440,48 @@ public class ETCS {
         graphics.fill(xPos + 243, yPos + 216, xPos + 277, yPos + 242, DMI_BG);
     }
 
-    /** Draws the "STM" / system-name indicator in place of the ETCS level / STM symbol cells. */
+    /**
+     * Draws the two-line "STM" / system-name indicator inside the first mode cell
+     * (x11-59, y245-281); the cell below stays blank.
+     */
     private void renderStmModeIndicator(GuiGraphics graphics, int xPos, int yPos, StmMode mode) {
+        String top = mode.indicatorTop();
+        String bottom = mode.indicatorBottom();
+        boolean hasTop = top != null && !top.isEmpty();
+        boolean hasBottom = bottom != null && !bottom.isEmpty();
+        if (!hasTop && !hasBottom) return;
+
         Font font = Minecraft.getInstance().font;
-        drawStmIndicatorLine(graphics, font, mode.indicatorTop(),
-                xPos + 11, yPos + 245, 49, 37, 2f, 0xFFF2F2FA);
-        drawStmIndicatorLine(graphics, font, mode.indicatorBottom(),
-                xPos + 11, yPos + 283, 49, 36, 2f, 0xFFF2F2FA);
+        int wTop = hasTop ? font.width(top) : 0;
+        int wBottom = hasBottom ? font.width(bottom) : 0;
+        int widest = Math.max(wTop, wBottom);
+        if (widest <= 0) return;
+
+        final int cellX = xPos + 11, cellY = yPos + 245, cellW = 49, cellH = 37;
+        final int gap = 2;
+        int lines = (hasTop && hasBottom) ? 2 : 1;
+        int baseHeight = lines * font.lineHeight + (lines - 1) * gap;
+        // Both lines share one scale: keep the widest line inside the cell width and the
+        // whole block inside the cell height (long names such as "France" shrink to fit).
+        float scale = Math.min(2f, (cellW - 6f) / widest);
+        scale = Math.min(scale, (cellH - 4f) / baseHeight);
+
+        float y = cellY + (cellH - baseHeight * scale) / 2f;
+        if (hasTop) y = drawStmIndicatorLine(graphics, font, top, cellX, cellW, y, scale, gap);
+        if (hasBottom) drawStmIndicatorLine(graphics, font, bottom, cellX, cellW, y, scale, gap);
     }
 
-    /** One centered line inside a mode-indicator cell, shrunk if needed to fit the cell width. */
-    private static void drawStmIndicatorLine(GuiGraphics graphics, Font font, String text,
-                                             int cellX, int cellY, int cellW, int cellH,
-                                             float maxScale, int color) {
-        if (text == null || text.isEmpty()) return;
-        int textWidth = font.width(text);
-        if (textWidth <= 0) return;
-        // Long names ("France", "PZB/LZB") are scaled down so they stay inside the cell.
-        float scale = Math.min(maxScale, (cellW - 6f) / textWidth);
-        float width = textWidth * scale;
-        float height = font.lineHeight * scale;
+    /** Draws one centered line and returns the top y of the next line. */
+    private static float drawStmIndicatorLine(GuiGraphics graphics, Font font, String text,
+                                              int cellX, int cellW, float y, float scale, int gap) {
+        float width = font.width(text) * scale;
         PoseStack pose = graphics.pose();
         pose.pushPose();
-        pose.translate(cellX + (cellW - width) / 2f, cellY + (cellH - height) / 2f, 0f);
+        pose.translate(cellX + (cellW - width) / 2f, y, 0f);
         pose.scale(scale, scale, 1f);
-        graphics.drawString(font, text, 0, 0, color, false);
+        graphics.drawString(font, text, 0, 0, 0xFFF2F2FA, false);
         pose.popPose();
+        return y + (font.lineHeight + gap) * scale;
     }
 
     /** STM soft key on the bottom bezel: amber plus a lamp when an STM module is active. */

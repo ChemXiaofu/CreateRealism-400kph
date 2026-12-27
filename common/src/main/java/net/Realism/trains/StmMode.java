@@ -36,7 +36,7 @@ public enum StmMode {
     }
 
     /**
-     * Top line of the mode indicator that replaces the ETCS level cell ("STM" for STM modes).
+     * Top line of the mode indicator drawn in the first mode cell ("STM" for STM modes).
      * Null leaves the cell blank.
      */
     public String indicatorTop() {
@@ -44,7 +44,7 @@ public enum StmMode {
     }
 
     /**
-     * Bottom line of the mode indicator that replaces the ETCS STM symbol cell
+     * Second line of the same mode-indicator cell, under {@link #indicatorTop()}
      * (the system name, e.g. "France"). Null leaves the cell blank.
      */
     public String indicatorBottom() {
