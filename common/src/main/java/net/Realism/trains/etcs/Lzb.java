@@ -14,8 +14,9 @@ import java.util.Locale;
  * ICE 4 <b>MFD</b> (colour display, not the ICE 2 MFA LED unit) on top of the ETCS bezel:
  * <ul>
  *   <li>target distance: column <b>left of the dial</b> - solid yellow bar on the
- *       non-linear 0..4000 m scale, white scale labels, four slanted yellow seven-segment
- *       digits above the bar;</li>
+ *       non-linear 0..4000 m ICE 4 scale (full beyond 4000 m), white scale labels, slanted
+ *       yellow seven-segment readout above the bar stepping in 5 m (&le;100 m), 50 m
+ *       (&le;1000 m) and 200 m (&gt;1000 m) increments and saturating at 12800 m;</li>
  *   <li>speedometer dial moved right by {@link #DIAL_SHIFT} to make room for that column
  *       (the baked dial art is re-blitted from the base texture, needle follows; no kph
  *       plate in LZB mode);</li>
@@ -37,8 +38,12 @@ public final class Lzb {
 
     /** Highest speed supervised by LZB in the mod. */
     public static final int MAX_SPEED_KMH = 300;
-    /** Target distance bar range in metres; beyond this the target is the current line maximum. */
-    public static final double MAX_DISTANCE_M = 4000.0;
+    /**
+     * Highest target distance shown by LZB in metres (12.8 km). The bar keeps the ICE 4 MFD
+     * 0..4000 m scale and is simply full beyond 4000 m, but the digits keep counting up to
+     * MAX_DISTANCE_M; targets further away (or none) are shown as MAX_DISTANCE_M.
+     */
+    public static final double MAX_DISTANCE_M = 12800.0;
     /** Speed above Vsoll that triggers the blinking G lamp and the warning tone (km/h). */
     public static final double WARNING_MARGIN_KMH = 5.0;
     /** Half period of the blinking G lamp (ms), same cadence as the TVM flashing indication. */
@@ -76,6 +81,10 @@ public final class Lzb {
     private static final float[] BAR_SCALE_FRAC = {0f, 0.09f, 0.19f, 0.32f, 0.43f, 0.55f, 0.69f, 0.84f, 1f};
     private static final float LABEL_SCALE = 0.65f;
     private static final int DIST_TOP = 34;
+    /** LZB display increments (m) per range; the value counts down in these steps. */
+    private static final int DIST_STEP_FINE = 5;   // up to 100 m
+    private static final int DIST_STEP_MID = 50;   // up to 1000 m
+    private static final int DIST_STEP_COARSE = 200; // above 1000 m
 
     // ---- MFD seven-segment readouts (narrow, slanted, chamfered strokes with dark outline) ----
     private static final float ITALIC = 0.17f;
@@ -144,6 +153,20 @@ public final class Lzb {
         public boolean far() {
             return !(distanceM <= MAX_DISTANCE_M);
         }
+    }
+
+    /**
+     * Target distance as shown on the LZB readout: rounded <b>down</b> to the display step
+     * (5 m up to 100 m, 50 m up to 1000 m, 200 m above that) and saturated at
+     * {@link #MAX_DISTANCE_M} (12800 m). A far/absent target therefore reads 12800.
+     */
+    public static int displayDistance(double distanceM) {
+        if (!(distanceM < MAX_DISTANCE_M)) return (int) MAX_DISTANCE_M;
+        if (distanceM <= 0) return 0;
+        int d = (int) Math.floor(distanceM);
+        if (d <= 100) return (d / DIST_STEP_FINE) * DIST_STEP_FINE;
+        if (d <= 1000) return (d / DIST_STEP_MID) * DIST_STEP_MID;
+        return (d / DIST_STEP_COARSE) * DIST_STEP_COARSE;
     }
 
     /**
@@ -283,9 +306,7 @@ public final class Lzb {
         }
 
         // ---- distance column left of the dial ----
-        String distText = target.far()
-                ? "----"
-                : String.format(Locale.ROOT, "%04d", Math.min(9999, Math.max(0, (int) Math.round(target.distanceM()))));
+        String distText = String.format(Locale.ROOT, "%04d", displayDistance(target.distanceM()));
         int distW = distText.length() * DIST_DIGIT_W + (distText.length() - 1) * DIST_GAP;
         drawSevenSegBlock(graphics, xPos + BAR_X1 - distW, yPos + DIST_TOP, distText,
                 DIST_DIGIT_W, DIST_DIGIT_H, DIST_THICK, DIST_GAP, DIST_OUTLINE, COL_YELLOW);
@@ -304,11 +325,12 @@ public final class Lzb {
             graphics.fill(bx0 - 2, ty, bx0, ty + 1, COL_LABEL);
         }
 
-        // Solid yellow bar (no LED segmentation on the MFD) over a dark plate.
+        // Solid yellow bar (no LED segmentation on the MFD) over a dark plate. The bar scale
+        // tops out at 4000 m; anything beyond (up to the 12800 m readout maximum) fills it.
         graphics.fill(bx0, yTop, bx1, yBottom, COL_PLATE);
         float frac = target.far() ? 1f : barFrac(target.distanceM());
         int litTop = Math.round(yBottom - frac * (yBottom - yTop));
-        if (litTop < yBottom && litTop > yTop) {
+        if (litTop < yBottom) {
             graphics.fill(bx0 + 1, litTop, bx1 - 1, yBottom - 1, COL_YELLOW);
         }
         graphics.fill(bx0, yTop, bx1, yTop + 1, COL_FRAME);

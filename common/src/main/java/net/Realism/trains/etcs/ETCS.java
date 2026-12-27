@@ -193,9 +193,16 @@ public class ETCS {
             cachedTurn2Dir = RouteTurnFinder.TurnDir.NONE;
             cachedTurn2Distance = -1;
         }
+        // LZB supervises target distances up to 12.8 km; the ETCS planning zoom must not
+        // shrink the LZB scan range (otherwise the target only appears once the train is
+        // already within 4000/zoom metres, e.g. 2 km at zoom 2).
+        double scanRange = 4000.0 / zoom;
+        if (activeStmMode().isPzbLzb()) {
+            scanRange = Math.max(scanRange, Lzb.MAX_DISTANCE_M);
+        }
         SignalScanResult s = guidance != null
-                ? SignalFinder.scanAheadForSignals(train, (double) 4000 /zoom, backward, guidance)
-                : SignalFinder.scanAheadForSignals(train, (double) 4000 /zoom, backward);
+                ? SignalFinder.scanAheadForSignals(train, scanRange, backward, guidance)
+                : SignalFinder.scanAheadForSignals(train, scanRange, backward);
 
         // Logic to decide whether to use previous scan result
         if (previousSignalScanResult != null) {
