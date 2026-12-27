@@ -9,17 +9,46 @@ import java.util.Locale;
  */
 public enum StmMode {
     /** No STM transmission module: native ETCS (the default). */
-    OFF,
-    /** German PZB / LZB STM (reserved; shares the ETCS DMI with different elements). */
-    STM_PZB_LZB,
-    /** French STM (reserved; shares the ETCS DMI with different elements). */
-    STM_FRANCE,
+    OFF(null, null),
+    /** German PZB / LZB STM (reserved; uses the DMI frame without the ETCS supervision art). */
+    STM_PZB_LZB("PZB", "LZB"),
+    /** French TVM430 STM (cab signalling); uses the DMI frame without the ETCS elements. */
+    STM_FRANCE("TVM", "430"),
     /** CBTC: needs a different DMI layout, not implemented yet. */
-    CBTC;
+    CBTC("CBTC", null);
+
+    private final String indicatorTop;
+    private final String indicatorBottom;
+
+    StmMode(String indicatorTop, String indicatorBottom) {
+        this.indicatorTop = indicatorTop;
+        this.indicatorBottom = indicatorBottom;
+    }
 
     /** Whether this mode can be selected on the STM page for now. */
     public boolean isSelectable() {
         return this != CBTC;
+    }
+
+    /** True for native ETCS, i.e. no STM module is engaged. */
+    public boolean isEtcs() {
+        return this == OFF;
+    }
+
+    /**
+     * Top line of the mode indicator that replaces the ETCS level cell (e.g. "TVM").
+     * Null leaves the cell blank.
+     */
+    public String indicatorTop() {
+        return indicatorTop;
+    }
+
+    /**
+     * Bottom line of the mode indicator that replaces the ETCS STM symbol cell
+     * (e.g. "430"). Null leaves the cell blank.
+     */
+    public String indicatorBottom() {
+        return indicatorBottom;
     }
 
     public String translationKey() {

@@ -96,6 +96,8 @@ public class ETCS {
     private static final int SETTINGS_Y = 14;
     private static final int SETTINGS_W = 212;
     private static final int SETTINGS_H = 339;
+    /** Flat background colour of the DMI bezel artwork, used to blank ETCS-only regions. */
+    private static final int DMI_BG = 0xFF07080A;
 
     /** Search bar bounds in DMI units, shared with the client's native IME input anchor. */
     public static int searchBarDmiX() { return SETTINGS_X + 8; }
@@ -322,6 +324,13 @@ public class ETCS {
                 536, 401,   // width and height to render
                 536, 401);  // texture width and height
 
+        StmMode stmMode = activeStmMode();
+        if (!stmMode.isEtcs()) {
+            // STM systems do not use the ETCS speed arc or planning area: blank the
+            // ETCS-only artwork baked into the bezel before any live element is drawn.
+            renderStmBackdrop(graphics, xPos, yPos);
+        }
+
         // Render the speedometer needle
         posestack.pushPose();
         posestack.translate(xPos + 145, yPos + 125, 0);
@@ -371,10 +380,9 @@ public class ETCS {
 
         //graphics.drawString(mc.font,String.valueOf((int)train.speed*20*3.6),xPos + 156,yPos+124,0x294A6DFF);
 
-        // Render ETCS limits display
-        renderETCSlimits(graphics, posestack, xPos + 10, yPos + 10);
-        StmMode stmMode = activeStmMode();
-        if (stmMode == StmMode.OFF) {
+        if (stmMode.isEtcs()) {
+            // Render ETCS limits display and the native ETCS supervision elements
+            renderETCSlimits(graphics, posestack, xPos + 10, yPos + 10);
             renderEtcsModeElements(graphics, posestack, xPos, yPos, zoom);
         } else {
             renderStmModeElements(graphics, posestack, xPos, yPos, zoom, stmMode);
@@ -405,13 +413,55 @@ public class ETCS {
     }
 
     /**
-     * STM modes keep the same DMI background and only swap individual display elements.
-     * Reserved modes reuse the base element set until their supervision logic is added.
+     * STM systems (PZB/LZB, TVM430, ...) share the DMI bezel but not the ETCS supervision
+     * art: there is no speed arc and no planning area. Only the speedometer (drawn in
+     * {@link #renderDMI}), the message window and the STM mode indicator are shown.
      */
     private void renderStmModeElements(GuiGraphics graphics, PoseStack posestack, int xPos, int yPos, int zoom,
                                        StmMode mode) {
-        renderEtcsModeElements(graphics, posestack, xPos, yPos, zoom);
-        // Per-mode element differences (PZB/LZB, France) will be dispatched here.
+        // Native ETCS supervision is inactive, so a warning tone left running must stop.
+        stopWarningLoop();
+        renderStmModeIndicator(graphics, xPos, yPos, mode);
+        renderMessages(graphics, xPos, yPos);
+    }
+
+    /**
+     * Blanks the ETCS-only artwork baked into the zoom textures: the planning area (distance
+     * scale, labels and blue speed profile band) and the ETCS mode indications (level cell,
+     * STM symbol cell, and the oval supervision icon beside the dial). Texture units.
+     */
+    private void renderStmBackdrop(GuiGraphics graphics, int xPos, int yPos) {
+        // Planning area: right of the divider at x277-279, below the top bezel frame.
+        graphics.fill(xPos + 280, yPos + 10, xPos + 491, yPos + 250, DMI_BG);
+        // ETCS level cell ("2" + bar) and the STM symbol cell below it (x11-59).
+        graphics.fill(xPos + 11, yPos + 245, xPos + 60, yPos + 282, DMI_BG);
+        graphics.fill(xPos + 11, yPos + 283, xPos + 60, yPos + 319, DMI_BG);
+        // Oval supervision icon cell at the right end of the row under the dial.
+        graphics.fill(xPos + 243, yPos + 216, xPos + 277, yPos + 242, DMI_BG);
+    }
+
+    /** Draws the active STM system's name in place of the ETCS level / STM symbol cells. */
+    private void renderStmModeIndicator(GuiGraphics graphics, int xPos, int yPos, StmMode mode) {
+        Font font = Minecraft.getInstance().font;
+        drawStmIndicatorLine(graphics, font, mode.indicatorTop(),
+                xPos + 11, yPos + 245, 49, 37, 2f, 0xFFF2F2FA);
+        drawStmIndicatorLine(graphics, font, mode.indicatorBottom(),
+                xPos + 11, yPos + 283, 49, 36, 2f, 0xFFF2F2FA);
+    }
+
+    /** One centered, scaled line inside a mode-indicator cell. */
+    private static void drawStmIndicatorLine(GuiGraphics graphics, Font font, String text,
+                                             int cellX, int cellY, int cellW, int cellH,
+                                             float scale, int color) {
+        if (text == null || text.isEmpty()) return;
+        float width = font.width(text) * scale;
+        float height = font.lineHeight * scale;
+        PoseStack pose = graphics.pose();
+        pose.pushPose();
+        pose.translate(cellX + (cellW - width) / 2f, cellY + (cellH - height) / 2f, 0f);
+        pose.scale(scale, scale, 1f);
+        graphics.drawString(font, text, 0, 0, color, false);
+        pose.popPose();
     }
 
     /** STM soft key on the bottom bezel: amber plus a lamp when an STM module is active. */
