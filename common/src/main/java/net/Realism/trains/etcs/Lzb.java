@@ -364,10 +364,11 @@ public final class Lzb {
         PoseStack pose = graphics.pose();
         pose.pushPose();
         pose.translate(leftX + ITALIC * h, topY, 0f);
-        Matrix4f shear = new Matrix4f();
-        shear.m01 = -ITALIC; // x' = x - slant * y: the top of the digit leans right
-        pose.mulPose(shear);
-        Matrix4f matrix = pose.last().pose();
+        // Shear x' = x - ITALIC * y so the top of each digit leans right. PoseStack in this
+        // version only accepts Quaternions, so the shear is multiplied into a copy of the
+        // current pose matrix and passed straight to the vertex buffer.
+        Matrix4f shear = new Matrix4f().m01(-ITALIC);
+        Matrix4f matrix = new Matrix4f(pose.last().pose()).mul(shear);
 
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
