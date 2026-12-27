@@ -50,6 +50,14 @@ public class ETCStools {
     }
 
     public static void optimizedRenderSpeedCurve(GuiGraphics graphics, PoseStack poseStack, int centerX, int centerY, double maxSpeed, int color) {
+        optimizedRenderSpeedCurve(graphics, poseStack, centerX, centerY, maxSpeed, color,
+                RealismConfig.CLIENT.ETCSMPH.get());
+    }
+
+    /**
+     * @param useMph true only for native ETCS; STM systems (LZB, TVM, CBTC) are metric only
+     */
+    public static void optimizedRenderSpeedCurve(GuiGraphics graphics, PoseStack poseStack, int centerX, int centerY, double maxSpeed, int color, boolean useMph) {
         // Arc parameters
         int radius = 115;
         int arcWidth = 7;
@@ -61,7 +69,7 @@ public class ETCStools {
         if(maxSpeed > 420) {
             maxSpeed = 420;
         }
-        if(RealismConfig.CLIENT.ETCSMPH.get()) {
+        if(useMph) {
             maxSpeed =  (maxSpeed * 0.621371192);
         }
 

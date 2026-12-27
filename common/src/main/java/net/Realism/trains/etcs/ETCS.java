@@ -228,9 +228,14 @@ public class ETCS {
 
         float distance = (float) s.getDistanceToClosestOccupiedSignal();
         float maxDeceleration = train.acceleration() * 2f * 400;
-        // CBTC supervises at most 160 km/h; the braking curve itself is the same as ETCS.
-        int effectiveTrackLimit = activeStmMode() == StmMode.CBTC
-                ? Math.min(trackspeedlimit, Cbtc.MAX_SPEED_KMH) : trackspeedlimit;
+        // CBTC supervises at most 160 km/h and LZB at most 300 km/h; the braking curve
+        // itself is the same ETCS calculation for both.
+        StmMode activeMode = activeStmMode();
+        int effectiveTrackLimit = switch (activeMode) {
+            case CBTC -> Math.min(trackspeedlimit, Cbtc.MAX_SPEED_KMH);
+            case STM_PZB_LZB -> Math.min(trackspeedlimit, Lzb.MAX_SPEED_KMH);
+            default -> trackspeedlimit;
+        };
         updateBrakingDistances(effectiveTrackLimit,0);
         speedLimit = Math.min(calculateAllowedSpeed(distance, maxDeceleration, effectiveTrackLimit),
                 effectiveTrackLimit);
@@ -472,7 +477,7 @@ public class ETCS {
         }
         long dayTime = mc.level != null ? mc.level.getDayTime() : 0L;
         Cbtc.render(graphics, xPos, yPos, actualSpeed, limit, deadReckoned(distanceToSignal),
-                destination, cachedNextStation, dayTime);
+                destination, cachedNextStation, dayTime, routeSettingsOpen);
     }
 
     /** Native ETCS DMI elements (STM OFF). */
@@ -496,6 +501,8 @@ public class ETCS {
                                        StmMode mode) {
         if (mode == StmMode.STM_FRANCE) {
             renderTvm430(graphics, xPos, yPos);
+        } else if (mode.isPzbLzb()) {
+            renderLzb(graphics, posestack, xPos, yPos);
         } else {
             // STM systems without their own supervision do not use the ETCS warning loop.
             stopWarningLoop();
@@ -505,6 +512,36 @@ public class ETCS {
         // The target station panel sits below the blanked planning area and is not ETCS-only
         // supervision art: keep the destination / next-station info visible in STM modes.
         renderTargetPanel(graphics, posestack, xPos, yPos);
+    }
+
+    // ------------------------------------------------------------------ LZB (STM PZB/LZB)
+
+    /**
+     * LZB supervision on the ETCS bezel: live allowed-speed arc around the dial (same
+     * braking-curve value as ETCS, capped at 300 km/h) plus the Vsoll / Vziel / target
+     * distance display in the blanked planning area. Overspeed only warns, never brakes.
+     */
+    private void renderLzb(GuiGraphics graphics, PoseStack posestack, int xPos, int yPos) {
+        double actualSpeed = Math.abs(train.speed * 20.0 * 3.6);
+        double allowed = Math.max(0.0, speedLimit);
+        double currentMax = Lzb.currentMaxKmh(cachedSpeedLimits);
+        Lzb.Target target = Lzb.target(currentMax, deadReckoned(distanceToSignal), cachedSpeedLimits);
+
+        boolean overspeed = actualSpeed > allowed + Lzb.WARNING_MARGIN_KMH;
+        if (overspeed) {
+            startWarningLoop();
+        } else {
+            stopWarningLoop();
+        }
+
+        // Live curve colour follows the ETCS braking curve: red over the allowed speed,
+        // yellow while the curve is dropping / the braking zone is near, grey otherwise.
+        boolean approaching = distanceToSignal <= (cachedWarningBrakingDist * 1.5) + 100;
+        int curveColor = actualSpeed > allowed ? 0xFFFF0000
+                : (cachedCurveIsDropping || approaching ? 0xFFFFFF00 : 0xFF888888);
+        optimizedRenderSpeedCurve(graphics, posestack, xPos + 143, yPos + 124, allowed, curveColor, false);
+
+        Lzb.render(graphics, Minecraft.getInstance().font, xPos, yPos, allowed, target, overspeed);
     }
 
     // ------------------------------------------------------------------ TVM430 (STM France)

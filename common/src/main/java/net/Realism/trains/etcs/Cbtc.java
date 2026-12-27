@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
 
 import java.util.Locale;
 
@@ -65,6 +66,13 @@ public final class Cbtc {
     public static final int BTN_OK_X = 444;
     public static final int BTN_NAV_W = 34;
 
+    // Information prompt area (same role as the ETCS message window), bottom-right above the
+    // bottom menu bar, at the position of the yellow box in 附件A 图2.
+    private static final int INFO_X = 350;
+    private static final int INFO_Y = 292;
+    private static final int INFO_W = 172;
+    private static final int INFO_H = 58;
+
     private static final int COL_WHITE = 0xFFFFFFFF;
     private static final int COL_GREY = 0xFF9AA0AA;
     private static final int COL_DARK = 0xFF020A14;
@@ -97,7 +105,7 @@ public final class Cbtc {
      */
     public static void render(GuiGraphics graphics, int xPos, int yPos, double actualSpeedKmh,
                               double limitKmh, double targetDistanceM, String destination,
-                              String nextStation, long dayTimeTicks) {
+                              String nextStation, long dayTimeTicks, boolean routeSettingsOpen) {
         Font font = net.minecraft.client.Minecraft.getInstance().font;
         double limit = clampLimit(limitKmh);
         double recommended = recommendedSpeed(limit);
@@ -109,6 +117,9 @@ public final class Cbtc {
         renderStationNames(graphics, font, xPos, yPos, destination, nextStation);
         renderModeLabels(graphics, font, xPos, yPos);
         renderBottomBar(graphics, font, xPos, yPos, dayTimeTicks);
+        if (!routeSettingsOpen) {
+            renderMessageWindow(graphics, font, xPos, yPos);
+        }
     }
 
     /** 1区: dark when normal, orange above recommended speed, red above the limit. */
@@ -258,6 +269,39 @@ public final class Cbtc {
                 .translatable("realism.gui.etcs.cbtc.menu").getString();
         drawCentered(graphics, font, menu, xPos + MENU_X + MENU_W / 2f, yPos + MENU_Y + MENU_H / 2f,
                 1.3f, COL_WHITE);
+    }
+
+    /**
+     * Information prompt area (bottom-right, above the menu bar; 附件A 图2 reference
+     * position): severity-coloured frame, HH:MM timestamp and up to two wrapped lines of
+     * the newest onboard message, like the ETCS message window under its dial.
+     */
+    private static void renderMessageWindow(GuiGraphics graphics, Font font, int xPos, int yPos) {
+        ETCSMessages.Entry entry = ETCSMessages.current();
+        if (entry == null) return;
+        int x0 = xPos + INFO_X;
+        int y0 = yPos + INFO_Y;
+        int x1 = x0 + INFO_W;
+        int y1 = y0 + INFO_H;
+        graphics.fill(x0, y0, x1, y1, 0xFF000C19);
+        int border = entry.severity().border;
+        graphics.fill(x0, y0, x1, y0 + 1, border);
+        graphics.fill(x0, y1 - 1, x1, y1, border);
+        graphics.fill(x0, y0, x0 + 1, y1, border);
+        graphics.fill(x1 - 1, y0, x1, y1, border);
+
+        graphics.drawString(font, entry.time(), x0 + 6, y0 + 5, COL_GREY, false);
+        var lines = font.split(Component.literal(entry.text()), INFO_W - 12);
+        int ty = y0 + 19;
+        for (int i = 0; i < Math.min(2, lines.size()); i++) {
+            graphics.drawString(font, lines.get(i), x0 + 6, ty, COL_WHITE, false);
+            ty += 12;
+        }
+        int archived = ETCSMessages.archiveCount();
+        if (archived > 1) {
+            String more = ETCSMessages.displayPosition() + "/" + archived;
+            graphics.drawString(font, more, x1 - 6 - font.width(more), y1 - 13, COL_GREY, false);
+        }
     }
 
     /** Bottom bar: 23区 clock plus the re-implemented soft-key row. */
