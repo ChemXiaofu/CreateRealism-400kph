@@ -92,12 +92,15 @@
   "realism.etcs.stm_settings.hint": "ENTER select   MAIN back",
   "realism.etcs.stm_settings.active": "ACTIVE",
   "realism.etcs.stm_settings.unavailable": "COMING SOON",
-  "realism.etcs.stm_settings.note": "OFF = native ETCS; STM modes hide the speed arc and planning area.",
+  "realism.etcs.stm_settings.note": "OFF = native ETCS; STM modes hide the speed arc and planning area; CBTC uses its own DMI.",
   "realism.etcs.stm.mode.off": "OFF",
   "realism.etcs.stm.mode.stm_pzb_lzb": "STM PZB/LZB",
   "realism.etcs.stm.mode.stm_france": "STM France (TVM430)",
   "realism.etcs.stm.mode.cbtc": "CBTC",
   "realism.etcs.msg.stm_mode": "Control system: %s",
   "realism.etcs.msg.stm_unavailable": "CBTC is not implemented yet",
-  "realism.gui.etcs.key.stm": "STM System Switch"
+  "realism.gui.etcs.key.stm": "STM System Switch",
+  "realism.gui.etcs.cbtc.menu": "MENU",
+  "realism.gui.etcs.cbtc.destination": "Dest:",
+  "realism.gui.etcs.cbtc.next_station": "Next:"
 }

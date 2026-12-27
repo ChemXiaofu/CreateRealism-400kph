@@ -10,11 +10,11 @@ import java.util.Locale;
 public enum StmMode {
     /** No STM transmission module: native ETCS (the default). */
     OFF(null, null),
-    /** German PZB / LZB STM (reserved; uses the DMI frame without the ETCS supervision art). */
+    /** German PZB / LZB STM (uses the DMI frame without the ETCS supervision art). */
     STM_PZB_LZB(null, null),
     /** French TVM430 STM (cab signalling); uses the DMI frame without the ETCS elements. */
     STM_FRANCE("STM", "France"),
-    /** CBTC: has its own separate DMI layout, not implemented yet; no indicator is drawn. */
+    /** CBTC: draws its own complete DMI (see {@code ETCS#renderCbtcMode}), not the ETCS bezel. */
     CBTC(null, null);
 
     private final String indicatorTop;
@@ -25,9 +25,9 @@ public enum StmMode {
         this.indicatorBottom = indicatorBottom;
     }
 
-    /** Whether this mode can be selected on the STM page for now. */
+    /** Whether this mode can be selected on the STM page. */
     public boolean isSelectable() {
-        return this != CBTC;
+        return true;
     }
 
     /** True for the PZB/LZB STM, drawn as "PZB" over a rising diagonal over "LZB". */

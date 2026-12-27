@@ -32,6 +32,8 @@ public class RouteGuidance {
     public List<Couple<TrackNode>> path = new ArrayList<>();
     public double distanceToDestination = 0;
     public boolean destinationBehindTrain = false;
+    /** Name of the next station along {@link #path} in the driving direction (server only). */
+    public String nextStationName = "";
     public long lastPathTick = -1;
     public boolean valid = false;
     /**
@@ -51,6 +53,7 @@ public class RouteGuidance {
         path = new ArrayList<>();
         distanceToDestination = 0;
         destinationBehindTrain = false;
+        nextStationName = "";
         valid = false;
         // reservedGroups is intentionally left alone: a mid-tick path recompute must not make the
         // ETCS forget about reservations that are still active until the next reservation pass.
@@ -66,6 +69,7 @@ public class RouteGuidance {
         path = new ArrayList<>();
         distanceToDestination = 0;
         destinationBehindTrain = false;
+        nextStationName = "";
         lastPathTick = -1;
         valid = false;
         reservedGroups.clear();

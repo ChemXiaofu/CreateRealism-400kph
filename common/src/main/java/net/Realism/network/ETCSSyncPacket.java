@@ -34,13 +34,14 @@ public class ETCSSyncPacket implements S2CPacket {
     private final double turnDistance;
     private final byte turn2Dir;
     private final double turn2Distance;
+    private final String nextStationName;
 
     public ETCSSyncPacket(UUID trainId, double distanceToSignal, double speedLimit, float needleRotation,
                          boolean backward, double emergencyBrakingDist, double serviceBrakingDist,
                          double warningBrakingDist, boolean cachedCurveIsDropping, List<SpeedLimit> speedLimits,
                          int zoom, boolean newRoute, double distanceToBrakingPoint, boolean toUpdate,
                          double distToDestination, boolean destBehind, byte turnDir, double turnDistance,
-                         byte turn2Dir, double turn2Distance) {
+                         byte turn2Dir, double turn2Distance, String nextStationName) {
         this.trainId = trainId;
         this.distanceToSignal = distanceToSignal;
         this.speedLimit = speedLimit;
@@ -61,6 +62,7 @@ public class ETCSSyncPacket implements S2CPacket {
         this.turnDistance = turnDistance;
         this.turn2Dir = turn2Dir;
         this.turn2Distance = turn2Distance;
+        this.nextStationName = nextStationName == null ? "" : nextStationName;
     }
 
     public static ETCSSyncPacket read(FriendlyByteBuf buffer) {
@@ -91,11 +93,13 @@ public class ETCSSyncPacket implements S2CPacket {
         double turnDistance = buffer.readDouble();
         byte turn2Dir = buffer.readByte();
         double turn2Distance = buffer.readDouble();
+        String nextStationName = buffer.readUtf();
 
         return new ETCSSyncPacket(trainId, distanceToSignal, speedLimit, needleRotation, backward,
                 emergencyBrakingDist, serviceBrakingDist, warningBrakingDist, cachedCurveIsDropping,
                 speedLimits, zoom, newRoute, distanceToBrakingPoint, toUpdate,
-                distToDestination, destBehind, turnDir, turnDistance, turn2Dir, turn2Distance);
+                distToDestination, destBehind, turnDir, turnDistance, turn2Dir, turn2Distance,
+                nextStationName);
     }
 
 
@@ -129,6 +133,7 @@ public class ETCSSyncPacket implements S2CPacket {
         buffer.writeDouble(turnDistance);
         buffer.writeByte(turn2Dir);
         buffer.writeDouble(turn2Distance);
+        buffer.writeUtf(nextStationName);
     }
 
     @Override
@@ -146,7 +151,8 @@ public class ETCSSyncPacket implements S2CPacket {
                             distanceToSignal, speedLimit, needleRotation, backward,
                             emergencyBrakingDist, serviceBrakingDist, warningBrakingDist,
                             cachedCurveIsDropping, speedLimits, zoom, newRoute, distanceToBrakingPoint, toUpdate,
-                            distToDestination, destBehind, turnDir, turnDistance, turn2Dir, turn2Distance
+                            distToDestination, destBehind, turnDir, turnDistance, turn2Dir, turn2Distance,
+                            nextStationName
                     );
                 }
             } catch (Exception e) {

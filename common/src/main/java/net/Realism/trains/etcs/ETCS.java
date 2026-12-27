@@ -44,6 +44,8 @@ public class ETCS {
 
     private double speedLimit = -1; // -1 means no limit
     private double distanceToSignal = 0;
+    /** Name of the next station along the guided route, synced from the server (CBTC 9区). */
+    private String cachedNextStation = "";
     // Unused since the needle became a render-time calculation; still carried in the
     // sync packet and NBT so mixed 0.6.x clients stay wire-compatible.
     private float needleRotationDegrees = 0;
@@ -166,6 +168,7 @@ public class ETCS {
         if (guidance != null) {
             cachedDistToDestination = Math.abs(guidance.distanceToDestination);
             cachedDestBehind = guidance.destinationBehindTrain;
+            cachedNextStation = guidance.nextStationName == null ? "" : guidance.nextStationName;
             java.util.List<RouteTurnFinder.TurnInfo> turns = RouteTurnFinder.findNextTurns(train, guidance, backward);
             if (!turns.isEmpty()) {
                 cachedTurnDir = turns.get(0).dir();
@@ -184,6 +187,7 @@ public class ETCS {
         } else {
             cachedDistToDestination = -1;
             cachedDestBehind = false;
+            cachedNextStation = "";
             cachedTurnDir = RouteTurnFinder.TurnDir.NONE;
             cachedTurnDistance = -1;
             cachedTurn2Dir = RouteTurnFinder.TurnDir.NONE;
@@ -224,8 +228,12 @@ public class ETCS {
 
         float distance = (float) s.getDistanceToClosestOccupiedSignal();
         float maxDeceleration = train.acceleration() * 2f * 400;
-        updateBrakingDistances(trackspeedlimit,0);
-        speedLimit = Math.min(calculateAllowedSpeed(distance, maxDeceleration),trackspeedlimit);
+        // CBTC supervises at most 160 km/h; the braking curve itself is the same as ETCS.
+        int effectiveTrackLimit = activeStmMode() == StmMode.CBTC
+                ? Math.min(trackspeedlimit, Cbtc.MAX_SPEED_KMH) : trackspeedlimit;
+        updateBrakingDistances(effectiveTrackLimit,0);
+        speedLimit = Math.min(calculateAllowedSpeed(distance, maxDeceleration, effectiveTrackLimit),
+                effectiveTrackLimit);
         updateBrakingDistances((int) (train.speed*20*3.6f),0);
         if (cachedAllowedSpeed > speedLimit){
             cachedCurveIsDropping = true;
@@ -315,6 +323,35 @@ public class ETCS {
         if (zoom == 0){
             zoom = 1;
         }
+        StmMode stmMode = activeStmMode();
+        if (stmMode != StmMode.STM_FRANCE) lastTvmSpeed = -1;
+
+        // CBTC is a completely separate display: its own full-screen background replaces the
+        // whole ETCS bezel (and every ETCS supervision element), so nothing ETCS is drawn here.
+        if (stmMode == StmMode.CBTC) {
+            ResourceLocation cbtcTexture = new ResourceLocation("realism:textures/cbtc.png");
+            RenderSystem.setShaderTexture(0, cbtcTexture);
+            graphics.blit(cbtcTexture,
+                    xPos, yPos,
+                    0, 0,
+                    536, 401,
+                    536, 401);
+            if (pendingBeepSound) {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc.level != null) {
+                    playBeepSound();
+                }
+                pendingBeepSound = false;
+            }
+            renderCbtcMode(graphics, xPos, yPos);
+            if (routeSettingsOpen) {
+                renderRouteSettings(graphics, xPos, yPos);
+            }
+            updateWarningLoop();
+            posestack.popPose();
+            return;
+        }
+
         // Render the ETCS panel background
         String zoomTexture = String.format("realism:textures/etcszoom%d.png", zoom);
         RenderSystem.setShaderTexture(0, new ResourceLocation(zoomTexture));
@@ -324,8 +361,6 @@ public class ETCS {
                 536, 401,   // width and height to render
                 536, 401);  // texture width and height
 
-        StmMode stmMode = activeStmMode();
-        if (stmMode != StmMode.STM_FRANCE) lastTvmSpeed = -1;
         if (!stmMode.isEtcs()) {
             // STM systems do not use the ETCS speed arc or planning area: blank the
             // ETCS-only artwork baked into the bezel before any live element is drawn.
@@ -399,6 +434,42 @@ public class ETCS {
     /** The active STM / train control system of this train; OFF means native ETCS. */
     private StmMode activeStmMode() {
         return currentTrainSettings().stmMode;
+    }
+
+    /** Public accessor for the focused cab screen, which swaps its soft-key layout per system. */
+    public StmMode getActiveStmMode() {
+        return activeStmMode();
+    }
+
+    /**
+     * Live CBTC DMI (附件A of the urban rail signalling standard). The whole screen including
+     * the bottom menu bar is drawn by {@link Cbtc}; this method only feeds it the shared ETCS
+     * braking-curve data clamps to the 160 km/h CBTC ceiling.
+     */
+    private void renderCbtcMode(GuiGraphics graphics, int xPos, int yPos) {
+        double actualSpeed = Math.abs(train.speed * 20.0 * 3.6);
+        double limit = Cbtc.clampLimit(speedLimit);
+        double recommended = Cbtc.recommendedSpeed(limit);
+
+        // Overspeed above the recommended speed raises the same warning tone as ETCS; the mod
+        // never applies the brakes itself.
+        if (actualSpeed > recommended) {
+            startWarningLoop();
+        } else {
+            stopWarningLoop();
+        }
+
+        Minecraft mc = Minecraft.getInstance();
+        String destination = "";
+        if (mc.player != null) {
+            RouteGuidance guidance = RouteGuidanceManager.getClient(mc.player.getUUID());
+            if (guidance != null && guidance.hasDestination()) {
+                destination = guidance.destinationName;
+            }
+        }
+        long dayTime = mc.level != null ? mc.level.getDayTime() : 0L;
+        Cbtc.render(graphics, xPos, yPos, actualSpeed, limit, deadReckoned(distanceToSignal),
+                destination, cachedNextStation, dayTime);
     }
 
     /** Native ETCS DMI elements (STM OFF). */
@@ -1809,7 +1880,7 @@ public class ETCS {
         return ((speedMs * speedMs) - (targetSpeedMs * targetSpeedMs)) / (2 * deceleration);
     }
 
-    private int calculateAllowedSpeed(float distance, float maxDeceleration) {
+    private int calculateAllowedSpeed(float distance, float maxDeceleration, int trackLimit) {
          if (Float.isNaN(distance) || distance < 0) distance = 0;
          distanceToBrakingPoint = 999999999;
          int distanctolimit;
@@ -1846,7 +1917,7 @@ public class ETCS {
             }
 
         }
-        updateBrakingDistances(trackspeedlimit,targetspeedlimit);
+        updateBrakingDistances(trackLimit,targetspeedlimit);
         distanceToBrakingPoint = distanctolimit - (cachedServiceBrakingDist) - 100;
 
         // Return the most restrictive of signal-based and limit-based speeds
@@ -1907,7 +1978,8 @@ public class ETCS {
                 cachedTurnDir.toByte(),
                 cachedTurnDistance,
                 cachedTurn2Dir.toByte(),
-                cachedTurn2Distance
+                cachedTurn2Distance,
+                cachedNextStation
         );
 
         // Send to all players
@@ -1921,7 +1993,7 @@ public class ETCS {
                                   boolean curveIsDropping, List<SpeedLimit> speedLimits, int zoom,
                                   boolean newRouteSound, double distanceToBrakingPoint, boolean toUpdate,
                                   double distToDestination, boolean destBehind, byte turnDir, double turnDistance,
-                                  byte turn2Dir, double turn2Distance) {
+                                  byte turn2Dir, double turn2Distance, String nextStationName) {
         this.distanceToSignal = distanceToSignal;
         this.speedLimit = speedLimit;
         this.needleRotationDegrees = needleRotation;
@@ -1953,6 +2025,7 @@ public class ETCS {
         this.cachedTurnDistance = turnDistance;
         this.cachedTurn2Dir = RouteTurnFinder.TurnDir.fromByte(turn2Dir);
         this.cachedTurn2Distance = turn2Distance;
+        this.cachedNextStation = nextStationName == null ? "" : nextStationName;
         this.lastUpdateTime = System.currentTimeMillis();
         // Clear the sync flag since we just received fresh data
         this.needsSync = false;
@@ -1987,6 +2060,7 @@ public class ETCS {
         etcsData.putDouble("turnDistance", cachedTurnDistance);
         etcsData.putByte("turn2Dir", cachedTurn2Dir.toByte());
         etcsData.putDouble("turn2Distance", cachedTurn2Distance);
+        etcsData.putString("nextStation", cachedNextStation);
 
         // Save speed limits
         CompoundTag speedLimitsTag = new CompoundTag();
@@ -2030,6 +2104,7 @@ public class ETCS {
         this.cachedTurnDistance = etcsData.contains("turnDistance") ? etcsData.getDouble("turnDistance") : -1;
         this.cachedTurn2Dir = RouteTurnFinder.TurnDir.fromByte(etcsData.getByte("turn2Dir"));
         this.cachedTurn2Distance = etcsData.contains("turn2Distance") ? etcsData.getDouble("turn2Distance") : -1;
+        this.cachedNextStation = etcsData.contains("nextStation") ? etcsData.getString("nextStation") : "";
 
         // Load speed limits
         if (etcsData.contains("speedLimits")) {

@@ -165,7 +165,52 @@ public final class RouteGuidanceManager {
         // front driver would.
         g.destinationBehindTrain = (found.distance < 0) == g.drivingTowardFront;
         g.valid = true;
+        g.nextStationName = findNextStationName(train, g);
         return true;
+    }
+
+    /**
+     * Scans the freshly computed path in the driving direction and returns the first station
+     * name the train will reach (the destination itself when no intermediate station exists).
+     * Used by the CBTC DMI's "next station" cell; runs only when the path is recomputed.
+     */
+    private static String findNextStationName(Train train, RouteGuidance g) {
+        if (train == null || train.graph == null || g.path == null || g.path.isEmpty()) return "";
+        try {
+            boolean backward = !g.drivingTowardFront;
+            TravellingPoint start;
+            double maxDistance = 12000;
+            if (backward) {
+                start = train.carriages.get(train.carriages.size() - 1).getTrailingPoint();
+                maxDistance = -maxDistance;
+            } else {
+                start = train.carriages.get(0).getLeadingPoint();
+            }
+            if (start == null || start.edge == null) return "";
+
+            TravellingPoint scout = new TravellingPoint();
+            scout.node1 = start.node1;
+            scout.node2 = start.node2;
+            scout.edge = start.edge;
+            scout.position = start.position;
+            TravellingPoint.ITrackSelector fallback =
+                    scout.steer(TravellingPoint.SteerDirection.NONE, new Vec3(0, 1, 0));
+            TravellingPoint.ITrackSelector selector = SignalFinder.followPath(g.path, fallback);
+            final String[] result = {""};
+            scout.travel(train.graph, maxDistance, selector, (distance, couple) -> {
+                if (Math.abs(distance) < 2.0) return false;
+                TrackEdgePoint point = couple.getFirst();
+                if (point instanceof GlobalStation station
+                        && station.name != null && !station.name.isBlank()) {
+                    result[0] = station.name;
+                    return true;
+                }
+                return false;
+            });
+            return result[0];
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     private static boolean failRoute(Train train, RouteGuidance g, boolean notifyOwner) {

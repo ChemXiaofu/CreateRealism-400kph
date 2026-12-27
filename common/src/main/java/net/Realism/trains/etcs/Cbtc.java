@@ -1,0 +1,385 @@
+package net.Realism.trains.etcs;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+
+import java.util.Locale;
+
+/**
+ * CBTC driver-machine interface, following 附件A of
+ * 《城市轨道交通信号系统运营技术规范（试行）》 (25 display zones).
+ * <p>
+ * The static artwork (dial ticks 0-160 km/h, log distance scale, zone outlines) lives in
+ * {@code textures/cbtc.png}; live values, the needle, the limit/recommended markers and the
+ * bottom menu bar are drawn here. CBTC is a completely separate screen from ETCS, not a
+ * variant of the ETCS bezel.
+ */
+public final class Cbtc {
+    private Cbtc() {}
+
+    /** Highest speed supervised by CBTC in the mod. */
+    public static final int MAX_SPEED_KMH = 160;
+    /** Recommended speed is the speed limit minus this margin (km/h). */
+    public static final int RECOMMENDED_MARGIN_KMH = 5;
+    /** The distance bar is logarithmic from 1 m to this maximum. */
+    public static final double MAX_DISTANCE_M = 1000.0;
+
+    // Dial geometry, kept in sync with make_cbtc_texture.py.
+    private static final int DIAL_CX = 264;
+    private static final int DIAL_CY = 196;
+    private static final int R_ARC = 140;
+    private static final double R_MARKER_BASE = 153.0;
+    private static final double R_MARKER_APEX = 141.0;
+    private static final double MARKER_HALF_WIDTH = 6.0;
+
+    // 2区 bar geometry, kept in sync with make_cbtc_texture.py.
+    private static final int BAR_X0 = 54;
+    private static final int BAR_X1 = 76;
+    private static final int BAR_Y0 = 112;
+    private static final int BAR_Y1 = 292;
+
+    // 12区 menu button geometry (shared with the click zone in ETCSGui).
+    public static final int MENU_X = 432;
+    public static final int MENU_Y = 18;
+    public static final int MENU_W = 88;
+    public static final int MENU_H = 40;
+
+    // Bottom menu bar geometry (shared with the click zones in ETCSGui).
+    public static final int BAR_TOP = 354;
+    public static final int BTN_Y = 360;
+    public static final int BTN_H = 34;
+    public static final int TIME_X = 8;
+    public static final int TIME_W = 98;
+    public static final int BTN_MAIN_X = 110;
+    public static final int BTN_MAIN_W = 62;
+    public static final int BTN_ROUTE_X = 174;
+    public static final int BTN_ROUTE_W = 64;
+    public static final int BTN_TRAIN_X = 240;
+    public static final int BTN_TRAIN_W = 64;
+    public static final int BTN_STM_X = 306;
+    public static final int BTN_STM_W = 62;
+    public static final int BTN_UP_X = 372;
+    public static final int BTN_DOWN_X = 408;
+    public static final int BTN_OK_X = 444;
+    public static final int BTN_NAV_W = 34;
+
+    private static final int COL_WHITE = 0xFFFFFFFF;
+    private static final int COL_GREY = 0xFF9AA0AA;
+    private static final int COL_DARK = 0xFF020A14;
+    private static final int COL_ORANGE = 0xFFEA9100;
+    private static final int COL_RED = 0xFFBD0000;
+    private static final int COL_YELLOW = 0xFFFFF200;
+    private static final int COL_GREEN = 0xFF2D9033;
+    private static final int COL_DEEP_BLUE = 0xFF2597E6;
+
+    /** Clamps a synced allowed speed to the CBTC ceiling. Negative/unsynced values mean 160. */
+    public static double clampLimit(double limitKmh) {
+        if (Double.isNaN(limitKmh) || limitKmh < 0) return MAX_SPEED_KMH;
+        return Math.min(MAX_SPEED_KMH, limitKmh);
+    }
+
+    /** Recommended speed (yellow marker): speed limit minus 5 km/h, never below zero. */
+    public static double recommendedSpeed(double limitKmh) {
+        return Math.max(0.0, limitKmh - RECOMMENDED_MARGIN_KMH);
+    }
+
+    /**
+     * Draws the whole live CBTC screen on top of the cbtc.png background.
+     *
+     * @param actualSpeedKmh  current train speed
+     * @param limitKmh        current speed limit (red marker / target speed), already clamped
+     * @param targetDistanceM distance to the next restriction in metres (may be huge/infinite)
+     * @param destination     route destination station name, empty when none
+     * @param nextStation     next station along the route, empty when unknown
+     * @param dayTimeTicks    world day time in ticks (for 23区 clock)
+     */
+    public static void render(GuiGraphics graphics, int xPos, int yPos, double actualSpeedKmh,
+                              double limitKmh, double targetDistanceM, String destination,
+                              String nextStation, long dayTimeTicks) {
+        Font font = net.minecraft.client.Minecraft.getInstance().font;
+        double limit = clampLimit(limitKmh);
+        double recommended = recommendedSpeed(limit);
+        double speed = Math.max(0.0, actualSpeedKmh);
+
+        renderOverspeedBlock(graphics, xPos, yPos, speed, limit, recommended);
+        renderTargetSpeedAndDistance(graphics, font, xPos, yPos, limit, targetDistanceM);
+        renderDial(graphics, font, xPos, yPos, speed, limit, recommended);
+        renderStationNames(graphics, font, xPos, yPos, destination, nextStation);
+        renderModeLabels(graphics, font, xPos, yPos);
+        renderBottomBar(graphics, font, xPos, yPos, dayTimeTicks);
+    }
+
+    /** 1区: dark when normal, orange above recommended speed, red above the limit. */
+    private static void renderOverspeedBlock(GuiGraphics graphics, int xPos, int yPos,
+                                             double speed, double limit, double recommended) {
+        int color;
+        boolean overLimit = limit <= 0.0 ? speed > 0.0 : speed > limit;
+        if (overLimit) {
+            color = COL_RED;
+        } else if (speed > recommended) {
+            color = COL_ORANGE;
+        } else {
+            color = COL_DARK;
+        }
+        graphics.fill(xPos + 18, yPos + 12, xPos + 93, yPos + 61, color);
+    }
+
+    /**
+     * 2区: target speed digits above the logarithmic distance bar, distance digits below.
+     * Bar colour follows Table 2 (target speed v and distance s).
+     */
+    private static void renderTargetSpeedAndDistance(GuiGraphics graphics, Font font, int xPos, int yPos,
+                                                     double limit, double targetDistanceM) {
+        String target = String.valueOf((int) Math.round(limit));
+        drawCentered(graphics, font, target, xPos + 65, yPos + 82, 2.0f, COL_WHITE);
+
+        boolean far = Double.isNaN(targetDistanceM) || targetDistanceM > 1_000_000;
+        double distance = far ? Double.POSITIVE_INFINITY : Math.max(0.0, targetDistanceM);
+
+        // Bar fill: logarithmic between 1 m and 1000 m, clamped at both ends.
+        int barHeight = BAR_Y1 - BAR_Y0;
+        int filled;
+        if (far || distance >= MAX_DISTANCE_M) {
+            filled = barHeight;
+        } else if (distance <= 1.0) {
+            filled = 0;
+        } else {
+            filled = (int) Math.round(Math.log10(distance) / Math.log10(MAX_DISTANCE_M) * barHeight);
+        }
+        if (filled > 0) {
+            int color = barColor(limit, distance);
+            graphics.fill(xPos + BAR_X0 + 2, yPos + BAR_Y1 - filled,
+                    xPos + BAR_X1 - 1, yPos + BAR_Y1, color);
+        }
+
+        String distanceText = far ? "----" : ((int) Math.round(distance)) + " m";
+        drawCentered(graphics, font, fit(font, distanceText, 92), xPos + 65, yPos + 303, 1.0f, COL_WHITE);
+    }
+
+    /** Table 2: bar colour from target speed v and target distance s. */
+    private static int barColor(double limit, double distance) {
+        boolean far = Double.isInfinite(distance);
+        if (limit >= 60.0) return COL_GREEN;
+        if (limit >= 25.0) {
+            // 25 <= v < 60: green for s > 300 and 150 <= s <= 300, yellow below 150.
+            return (!far && distance < 150.0) ? COL_YELLOW : COL_GREEN;
+        }
+        if (limit > 0.0) {
+            // 0 < v < 25: green for s > 300, yellow otherwise.
+            return (!far && distance > 300.0) ? COL_GREEN : COL_YELLOW;
+        }
+        // v == 0: green for s > 300, yellow 150..300, red below 150.
+        if (far || distance > 300.0) return COL_GREEN;
+        if (distance >= 150.0) return COL_YELLOW;
+        return COL_RED;
+    }
+
+    /** 3区: 0-160 dial with red limit arc, yellow recommended / red limit triangles, needle and digital speed. */
+    private static void renderDial(GuiGraphics graphics, Font font, int xPos, int yPos,
+                                   double speed, double limit, double recommended) {
+        int cx = xPos + DIAL_CX;
+        int cy = yPos + DIAL_CY;
+
+        // Red arc from the emergency-brake trigger speed (limit) up to the dial maximum.
+        for (double v = Math.min(limit, MAX_SPEED_KMH); v <= MAX_SPEED_KMH; v += 0.6) {
+            double[] p = polar(DIAL_CX, DIAL_CY, R_ARC, speedAngle(v));
+            int px = xPos + (int) Math.round(p[0]);
+            int py = yPos + (int) Math.round(p[1]);
+            graphics.fill(px - 1, py - 1, px + 2, py + 2, COL_RED);
+        }
+
+        // Limit marker (red) and recommended marker (yellow). Recommended is drawn first so the
+        // limit stays on top if both fall close together.
+        drawMarker(graphics, xPos, yPos, recommended, COL_YELLOW);
+        drawMarker(graphics, xPos, yPos, limit, COL_RED);
+
+        // Needle: local up direction rotated clockwise by (speed - 80) * 1.5 degrees.
+        PoseStack pose = graphics.pose();
+        pose.pushPose();
+        pose.translate(cx, cy, 0f);
+        float rotation = (float) ((Math.min(speed, MAX_SPEED_KMH) - 80.0) * 1.5);
+        pose.mulPose(Axis.ZP.rotationDegrees(rotation));
+        graphics.fill(-2, -130, 2, -26, COL_WHITE);
+        pose.popPose();
+
+        // Hub circle with the digital actual speed.
+        fillCircle(graphics, cx, cy, 28, COL_WHITE);
+        fillCircle(graphics, cx, cy, 26, 0xFF05101C);
+        drawCentered(graphics, font, String.valueOf((int) Math.round(speed)), cx, cy, 1.7f, COL_WHITE);
+    }
+
+    private static void drawMarker(GuiGraphics graphics, int xPos, int yPos, double speed, int color) {
+        double ang = Math.toRadians(speedAngle(speed));
+        double ux = Math.cos(ang), uy = -Math.sin(ang);
+        double tx = -uy, ty = ux;
+        double ax = DIAL_CX + ux * R_MARKER_APEX;
+        double ay = DIAL_CY + uy * R_MARKER_APEX;
+        double bx = DIAL_CX + ux * R_MARKER_BASE;
+        double by = DIAL_CY + uy * R_MARKER_BASE;
+        fillTriangle(graphics,
+                xPos + (int) Math.round(ax), yPos + (int) Math.round(ay),
+                xPos + (int) Math.round(bx + tx * MARKER_HALF_WIDTH),
+                yPos + (int) Math.round(by + ty * MARKER_HALF_WIDTH),
+                xPos + (int) Math.round(bx - tx * MARKER_HALF_WIDTH),
+                yPos + (int) Math.round(by - ty * MARKER_HALF_WIDTH), color);
+    }
+
+    /** Math angle for a speed on the dial: 0 at 210 deg (lower-left), 160 at -30 deg (lower-right). */
+    private static double speedAngle(double v) {
+        return 210.0 - 240.0 * (v / MAX_SPEED_KMH);
+    }
+
+    /** 8区 destination and 9区 next station (deep blue names). */
+    private static void renderStationNames(GuiGraphics graphics, Font font, int xPos, int yPos,
+                                           String destination, String nextStation) {
+        String destLabel = net.minecraft.network.chat.Component
+                .translatable("realism.gui.etcs.cbtc.destination").getString();
+        String nextLabel = net.minecraft.network.chat.Component
+                .translatable("realism.gui.etcs.cbtc.next_station").getString();
+        graphics.drawString(font, destLabel, xPos + 104, yPos + 9, COL_DEEP_BLUE, false);
+        graphics.drawString(font, nextLabel, xPos + 268, yPos + 9, COL_DEEP_BLUE, false);
+        if (destination != null && !destination.isBlank()) {
+            drawFitted(graphics, font, destination, xPos + 104, yPos + 25, 142, 1.15f, COL_DEEP_BLUE);
+        }
+        if (nextStation != null && !nextStation.isBlank()) {
+            drawFitted(graphics, font, nextStation, xPos + 268, yPos + 25, 142, 1.15f, COL_DEEP_BLUE);
+        }
+    }
+
+    /** 5区 CM-C, 12区 menu button, 13区 CM, 14区 CTC. */
+    private static void renderModeLabels(GuiGraphics graphics, Font font, int xPos, int yPos) {
+        drawCentered(graphics, font, "CM-C", xPos + 150, yPos + 324, 1.7f, COL_WHITE);
+        drawCentered(graphics, font, "CM", xPos + 476, yPos + 102, 2.2f, COL_WHITE);
+        drawCentered(graphics, font, "CTC", xPos + 476, yPos + 142, 1.9f, COL_WHITE);
+
+        String menu = net.minecraft.network.chat.Component
+                .translatable("realism.gui.etcs.cbtc.menu").getString();
+        drawCentered(graphics, font, menu, xPos + MENU_X + MENU_W / 2f, yPos + MENU_Y + MENU_H / 2f,
+                1.3f, COL_WHITE);
+    }
+
+    /** Bottom bar: 23区 clock plus the re-implemented soft-key row. */
+    private static void renderBottomBar(GuiGraphics graphics, Font font, int xPos, int yPos,
+                                        long dayTimeTicks) {
+        // Time box (23区).
+        drawButton(graphics, xPos + TIME_X, yPos + BTN_Y, TIME_W, BTN_H);
+        drawCentered(graphics, font, formatGameTime(dayTimeTicks), xPos + TIME_X + TIME_W / 2f,
+                yPos + BTN_Y + BTN_H / 2f, 1.2f, COL_WHITE);
+
+        drawLabelButton(graphics, font, xPos, yPos, BTN_MAIN_X, BTN_MAIN_W, "Main", COL_WHITE);
+        drawLabelButton(graphics, font, xPos, yPos, BTN_ROUTE_X, BTN_ROUTE_W, "Route", COL_WHITE);
+        drawLabelButton(graphics, font, xPos, yPos, BTN_TRAIN_X, BTN_TRAIN_W, "Train", COL_WHITE);
+        drawLabelButton(graphics, font, xPos, yPos, BTN_STM_X, BTN_STM_W, "STM", COL_ORANGE);
+
+        drawButton(graphics, xPos + BTN_UP_X, yPos + BTN_Y, BTN_NAV_W, BTN_H);
+        fillTriangle(graphics, xPos + BTN_UP_X + BTN_NAV_W / 2, yPos + BTN_Y + 11,
+                xPos + BTN_UP_X + BTN_NAV_W / 2 - 6, yPos + BTN_Y + 22,
+                xPos + BTN_UP_X + BTN_NAV_W / 2 + 6, yPos + BTN_Y + 22, COL_WHITE);
+
+        drawButton(graphics, xPos + BTN_DOWN_X, yPos + BTN_Y, BTN_NAV_W, BTN_H);
+        fillTriangle(graphics, xPos + BTN_DOWN_X + BTN_NAV_W / 2, yPos + BTN_Y + 23,
+                xPos + BTN_DOWN_X + BTN_NAV_W / 2 - 6, yPos + BTN_Y + 12,
+                xPos + BTN_DOWN_X + BTN_NAV_W / 2 + 6, yPos + BTN_Y + 12, COL_WHITE);
+
+        drawLabelButton(graphics, font, xPos, yPos, BTN_OK_X, BTN_NAV_W, "OK", COL_WHITE);
+    }
+
+    private static void drawLabelButton(GuiGraphics graphics, Font font, int xPos, int yPos,
+                                        int x, int w, String label, int color) {
+        drawButton(graphics, xPos + x, yPos + BTN_Y, w, BTN_H);
+        drawCentered(graphics, font, label, xPos + x + w / 2f, yPos + BTN_Y + BTN_H / 2f, 0.95f, color);
+    }
+
+    private static void drawButton(GuiGraphics graphics, int x, int y, int w, int h) {
+        graphics.fill(x, y, x + w, y + h, 0xFF0A1524);
+        int border = 0xFF2B3648;
+        graphics.fill(x, y, x + w, y + 1, border);
+        graphics.fill(x, y + h - 1, x + w, y + h, border);
+        graphics.fill(x, y, x + 1, y + h, border);
+        graphics.fill(x + w - 1, y, x + w, y + h, border);
+    }
+
+    /** Game clock as HH:MM:SS, using the world day time (0 ticks = 06:00). */
+    public static String formatGameTime(long dayTimeTicks) {
+        long ticks = Math.floorMod(dayTimeTicks, 24000L);
+        long seconds = (ticks * 86400L / 24000L + 6L * 3600L) % 86400L;
+        long h = seconds / 3600L;
+        long m = (seconds % 3600L) / 60L;
+        long s = seconds % 60L;
+        return String.format(Locale.ROOT, "%02d:%02d:%02d", h, m, s);
+    }
+
+    private static double[] polar(double cx, double cy, double r, double deg) {
+        double rad = Math.toRadians(deg);
+        return new double[]{cx + r * Math.cos(rad), cy - r * Math.sin(rad)};
+    }
+
+    private static void fillCircle(GuiGraphics graphics, int cx, int cy, int r, int color) {
+        for (int dy = -r; dy <= r; dy++) {
+            int half = (int) Math.sqrt(r * r - dy * dy);
+            graphics.fill(cx - half, cy + dy, cx + half + 1, cy + dy + 1, color);
+        }
+    }
+
+    private static void fillTriangle(GuiGraphics graphics, int x0, int y0, int x1, int y1, int x2, int y2,
+                                     int color) {
+        int minY = Math.min(y0, Math.min(y1, y2));
+        int maxY = Math.max(y0, Math.max(y1, y2));
+        int[][] edges = {{x0, y0, x1, y1}, {x1, y1, x2, y2}, {x2, y2, x0, y0}};
+        for (int y = minY; y <= maxY; y++) {
+            int xa = Integer.MAX_VALUE;
+            int xb = Integer.MIN_VALUE;
+            for (int[] e : edges) {
+                int ey0 = e[1], ey1 = e[3];
+                if (ey0 == ey1) {
+                    if (y == ey0) {
+                        xa = Math.min(xa, Math.min(e[0], e[2]));
+                        xb = Math.max(xb, Math.max(e[0], e[2]));
+                    }
+                    continue;
+                }
+                if (y < Math.min(ey0, ey1) || y > Math.max(ey0, ey1)) continue;
+                double t = (y - ey0) / (double) (ey1 - ey0);
+                int x = (int) Math.round(e[0] + t * (e[2] - e[0]));
+                xa = Math.min(xa, x);
+                xb = Math.max(xb, x);
+            }
+            if (xa <= xb) graphics.fill(xa, y, xb + 1, y + 1, color);
+        }
+    }
+
+    private static void drawCentered(GuiGraphics graphics, Font font, String text, float cx, float cy,
+                                     float scale, int color) {
+        float width = font.width(text) * scale;
+        float height = font.lineHeight * scale;
+        drawScaled(graphics, font, text, cx - width / 2f, cy - height / 2f, scale, color);
+    }
+
+    private static void drawFitted(GuiGraphics graphics, Font font, String text, int x, int y,
+                                   int maxWidth, float scale, int color) {
+        String fitted = fit(font, text, (int) (maxWidth / scale));
+        drawScaled(graphics, font, fitted, x, y, scale, color);
+    }
+
+    private static void drawScaled(GuiGraphics graphics, Font font, String text, float x, float y,
+                                   float scale, int color) {
+        PoseStack pose = graphics.pose();
+        pose.pushPose();
+        pose.translate(x, y, 0f);
+        pose.scale(scale, scale, 1f);
+        graphics.drawString(font, text, 0, 0, color, false);
+        pose.popPose();
+    }
+
+    private static String fit(Font font, String text, int maxWidth) {
+        if (maxWidth <= 0 || font.width(text) <= maxWidth) return text;
+        String ellipsis = "...";
+        String trimmed = text;
+        while (trimmed.length() > 1 && font.width(trimmed + ellipsis) > maxWidth) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed + ellipsis;
+    }
+}

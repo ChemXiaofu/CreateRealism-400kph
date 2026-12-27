@@ -15,6 +15,8 @@ import net.Realism.Interfaces.ITrainInterface;
 import net.Realism.RNetworking;
 import net.Realism.config.RealismConfig;
 import net.Realism.network.SteerDirectionPacket;
+import net.Realism.trains.StmMode;
+import net.Realism.trains.etcs.Cbtc;
 import net.Realism.trains.etcs.ETCS;
 import net.Realism.trains.etcs.ETCSMessages;
 import net.Realism.trains.etcs.ETCSsounds;
@@ -263,6 +265,34 @@ public class ETCSGui extends DLWindow {
         // Speedometer unit label (kph/mph): the hit zone is the whole DMI cell (x10-60,
         // y215-244) around the small label, so hover highlights the full button box.
         addSoftKey(10, 215, 50, 30, "speed_unit", this::toggleSpeedUnit);
+
+        // CBTC has its own screen and its own bottom menu bar (drawn by Cbtc), so its hit zones
+        // replace the ETCS bezel keys above while the train is in CBTC mode.
+        addCbtcSoftKey(Cbtc.MENU_X, Cbtc.MENU_Y, Cbtc.MENU_W, Cbtc.MENU_H, "route_settings",
+                this::openRouteSettings);
+        addCbtcSoftKey(Cbtc.BTN_MAIN_X, Cbtc.BTN_Y, Cbtc.BTN_MAIN_W, Cbtc.BTN_H, "main", this::mainKey);
+        addCbtcSoftKey(Cbtc.BTN_ROUTE_X, Cbtc.BTN_Y, Cbtc.BTN_ROUTE_W, Cbtc.BTN_H, "route_settings",
+                this::openRouteSettings);
+        addCbtcSoftKey(Cbtc.BTN_TRAIN_X, Cbtc.BTN_Y, Cbtc.BTN_TRAIN_W, Cbtc.BTN_H, "train_settings",
+                this::openTrainSettings);
+        addCbtcSoftKey(Cbtc.BTN_STM_X, Cbtc.BTN_Y, Cbtc.BTN_STM_W, Cbtc.BTN_H, "stm",
+                this::openStmSettings);
+        addCbtcSoftKey(Cbtc.BTN_UP_X, Cbtc.BTN_Y, Cbtc.BTN_NAV_W, Cbtc.BTN_H, "select_up",
+                () -> menuMove(-1));
+        addCbtcSoftKey(Cbtc.BTN_DOWN_X, Cbtc.BTN_Y, Cbtc.BTN_NAV_W, Cbtc.BTN_H, "select_down",
+                () -> menuMove(1));
+        addCbtcSoftKey(Cbtc.BTN_OK_X, Cbtc.BTN_Y, Cbtc.BTN_NAV_W, Cbtc.BTN_H, "enter",
+                this::menuAccept);
+        refreshSoftKeyModes();
+    }
+
+    /** Shows the ETCS bezel keys or the CBTC bar keys, depending on the active control system. */
+    private void refreshSoftKeyModes() {
+        ETCS etcs = etcs();
+        boolean cbtc = etcs != null && etcs.getActiveStmMode() == StmMode.CBTC;
+        for (SoftKey sk : softKeys) {
+            sk.setActive(sk.cbtcOnly == cbtc);
+        }
     }
 
     @Override
@@ -388,7 +418,18 @@ public class ETCSGui extends DLWindow {
     }
 
     private SoftKey addSoftKey(double dmiX, double dmiY, double dmiW, double dmiH, String key, Runnable action) {
-        SoftKey k = new SoftKey(dmiX, dmiY, dmiW, dmiH, action, key);
+        return addSoftKey(dmiX, dmiY, dmiW, dmiH, key, action, false);
+    }
+
+    /** CBTC-only key: invisible and click-through while any ETCS/STM screen is active. */
+    private SoftKey addCbtcSoftKey(double dmiX, double dmiY, double dmiW, double dmiH, String key,
+                                   Runnable action) {
+        return addSoftKey(dmiX, dmiY, dmiW, dmiH, key, action, true);
+    }
+
+    private SoftKey addSoftKey(double dmiX, double dmiY, double dmiW, double dmiH, String key,
+                               Runnable action, boolean cbtcOnly) {
+        SoftKey k = new SoftKey(dmiX, dmiY, dmiW, dmiH, action, key, cbtcOnly);
         k.refit(focusedScale);
         addComponent(k);
         softKeys.add(k);
@@ -405,18 +446,23 @@ public class ETCSGui extends DLWindow {
         /** Key geometry in DMI texture units, refitted into window units by {@link #refit(double)}. */
         private final double dmiX, dmiY, dmiW, dmiH;
         private final Runnable action;
+        private final boolean cbtcOnly;
+        private boolean active = true;
         private long pressedUntil = 0;
 
-        SoftKey(double dmiX, double dmiY, double dmiW, double dmiH, Runnable action, String key) {
+        SoftKey(double dmiX, double dmiY, double dmiW, double dmiH, Runnable action, String key,
+                boolean cbtcOnly) {
             super(0, 0, (int) (dmiW), (int) (dmiH));
             this.dmiX = dmiX;
             this.dmiY = dmiY;
             this.dmiW = dmiW;
             this.dmiH = dmiH;
             this.action = action;
+            this.cbtcOnly = cbtcOnly;
             tooltip.set(new DLTooltip(
                     List.of(TextUtils.text(Component.translatable("realism.gui.etcs.key." + key).getString())), 160));
             addEventListener(DLGuiStandardEvents.ClickEvent.class, (src, e) -> {
+                if (!active) return false;
                 pressedUntil = System.currentTimeMillis() + 140;
                 action.run();
                 return true;
@@ -424,11 +470,25 @@ public class ETCSGui extends DLWindow {
         }
 
         void refit(double scale) {
+            if (!active) return;
             setPosition(BEZEL + (int) Math.floor(dmiX * scale), BEZEL + (int) Math.floor(dmiY * scale));
             setSize((int) Math.ceil(dmiW * scale), (int) Math.ceil(dmiH * scale));
         }
 
+        /** Moves an inactive key out of the window so it neither draws nor captures clicks. */
+        void setActive(boolean active) {
+            if (this.active == active) return;
+            this.active = active;
+            if (active) {
+                refit(focusedScale);
+            } else {
+                setPosition(-10000, -10000);
+                setSize(1, 1);
+            }
+        }
+
         private boolean hovered() {
+            if (!active) return false;
             double mx = getLocalMouseX();
             double my = getLocalMouseY();
             return mx >= 0 && my >= 0 && mx < width() && my < height();
@@ -436,6 +496,7 @@ public class ETCSGui extends DLWindow {
 
         @Override
         public void renderMainLayer(DLGuiGraphics graphics, double mouseX, double mouseY, Rectangle renderBounds) {
+            if (!active) return;
             boolean isPressed = System.currentTimeMillis() < pressedUntil;
             if (hovered()) {
                 int alpha = isPressed ? 0x40 : 0x22;
@@ -534,6 +595,7 @@ public class ETCSGui extends DLWindow {
             // takes the display down instead of leaving a frozen image.
             ETCS etcs = rtrain != null ? rtrain.realism$getETCS() : null;
             syncImeAnchor(etcs);
+            refreshSoftKeyModes();
             if (etcs == null || !etcs.toUpdate
                     || !RealismConfig.CLIENT.ETCSEnable.get()
                     || !RealismConfig.COMMON.GlobalETCSEnable.get()) {
