@@ -258,7 +258,7 @@ public class ETCS {
             cachedCurveIsDropping = false;}
         }
         cachedAllowedSpeed = speedLimit;
-        applyCbtcAto(activeMode);
+        applyCbtcAto(activeMode, guidance);
 
         // Needle rotation is computed client-side at render time, from the viewer's
         // own km/h-vs-mph setting - computing it here would read the client config
@@ -1245,6 +1245,8 @@ public class ETCS {
         if (activeStmMode() != mode) {
             TrainSettings updated = currentTrainSettings().copy();
             updated.stmMode = mode;
+            // ATO is a CBTC function; switching to any other system drops back to manual.
+            if (mode != StmMode.CBTC) updated.atoEnabled = false;
             saveTrainSettings(updated);
             ETCSMessages.push("stm", ETCSMessages.Severity.INFO,
                     Component.translatable("realism.etcs.msg.stm_mode",
@@ -1253,8 +1255,16 @@ public class ETCS {
         closeRouteSettings();
     }
 
-    private void applyCbtcAto(StmMode activeMode) {
+    private void applyCbtcAto(StmMode activeMode, RouteGuidance guidance) {
         if (activeMode != StmMode.CBTC || !isCbtcAtoEnabled()) return;
+        // ATO is destination-driven: the guidance route steers the train through junctions and
+        // ends in a stop target at the selected station. Without a live route there is nothing
+        // to drive to, so drop back to manual instead of cruising unattended.
+        if (guidance == null || !guidance.hasDestination() || !guidance.valid
+                || guidance.destinationBehindTrain) {
+            disengageCbtcAto("realism.etcs.msg.ato_dest_lost");
+            return;
+        }
         // ATO holds the CBTC recommended speed (limit - 5 km/h) along the transmitted
         // braking curve; the curve already closes to zero for a stop target.
         double limit = Cbtc.clampLimit(speedLimit);
@@ -1270,6 +1280,21 @@ public class ETCS {
         train.approachTargetSpeed(1);
     }
 
+    /** Server-side ATO dropout: clears the flag on the train, syncs clients and posts the reason. */
+    private void disengageCbtcAto(String reasonKey) {
+        TrainSettings current = currentTrainSettings();
+        if (current == null || !current.atoEnabled) return;
+        TrainSettings updated = current.copy();
+        updated.atoEnabled = false;
+        if (train instanceof ITrainInterface rtrain) {
+            TrainSettings committed = updated.copy();
+            rtrain.realism$setSettings(committed);
+            RNetworking.sendToAll(new TrainSettingsUpdatePacket(committed, train.id));
+        }
+        ETCSMessages.push("ato", ETCSMessages.Severity.WARNING,
+                Component.translatable(reasonKey).getString(), 3000);
+    }
+
     /** True while CBTC ATO automatic train operation is engaged. */
     public boolean isCbtcAtoEnabled() {
         TrainSettings settings = currentTrainSettings();
@@ -1281,6 +1306,15 @@ public class ETCS {
         TrainSettings current = currentTrainSettings();
         if (current == null) return;
         TrainSettings updated = current.copy();
+        if (!updated.atoEnabled) {
+            // ATO cannot run without a destination to route and stop at.
+            RouteGuidance guidance = currentGuidance();
+            if (guidance == null || !guidance.hasDestination() || cachedDestBehind) {
+                ETCSMessages.push("ato", ETCSMessages.Severity.WARNING,
+                        Component.translatable("realism.etcs.msg.ato_no_dest").getString(), 3000);
+                return;
+            }
+        }
         updated.atoEnabled = !updated.atoEnabled;
         saveTrainSettings(updated);
         ETCSMessages.push("ato", ETCSMessages.Severity.INFO,

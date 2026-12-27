@@ -99,6 +99,8 @@
   "realism.etcs.msg.stm_mode": "Control system: %s",
   "realism.etcs.msg.ato_on": "ATO engaged: automatic train operation",
   "realism.etcs.msg.ato_off": "ATO disengaged: manual driving",
+  "realism.etcs.msg.ato_no_dest": "ATO unavailable: set a valid destination first",
+  "realism.etcs.msg.ato_dest_lost": "ATO disengaged: destination lost",
   "realism.gui.etcs.key.stm": "STM System Switch",
   "realism.gui.etcs.key.ato": "ATO Automatic Train Operation",
   "realism.gui.etcs.cbtc.menu": "MENU",
