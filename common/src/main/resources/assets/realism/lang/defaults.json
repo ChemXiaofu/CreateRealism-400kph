@@ -81,5 +81,18 @@
   "realism.gui.etcs.key.scroll_down": "Newer Message",
   "realism.gui.etcs.key.speed_unit": "Switch Speed Unit",
   "key.realism.etcs_screen": "Open ETCS Display",
-  "key.categories.realism": "Create: Realism"
+  "key.categories.realism": "Create: Realism",
+
+  "realism.etcs.stm_settings.title": "STM SYSTEM",
+  "realism.etcs.stm_settings.hint": "ENTER select   MAIN back",
+  "realism.etcs.stm_settings.active": "ACTIVE",
+  "realism.etcs.stm_settings.unavailable": "COMING SOON",
+  "realism.etcs.stm_settings.note": "OFF = native ETCS; STM modes share this DMI.",
+  "realism.etcs.stm.mode.off": "OFF",
+  "realism.etcs.stm.mode.stm_pzb_lzb": "STM PZB/LZB",
+  "realism.etcs.stm.mode.stm_france": "STM France",
+  "realism.etcs.stm.mode.cbtc": "CBTC",
+  "realism.etcs.msg.stm_mode": "Control system: %s",
+  "realism.etcs.msg.stm_unavailable": "CBTC is not implemented yet",
+  "realism.gui.etcs.key.stm": "STM System Switch"
 }

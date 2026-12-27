@@ -18,6 +18,8 @@ public class TrainSettings {
 
     public tiltSetting ts = tiltSetting.NONE;
     public accelerationSetting as = accelerationSetting.REALISTIC;
+    /** Active train control / STM mode; OFF means native ETCS. */
+    public StmMode stmMode = StmMode.OFF;
 
     public double customAcceleration = 1.0;
 
@@ -38,6 +40,7 @@ public class TrainSettings {
         TrainSettings copy = new TrainSettings();
         copy.ts = ts;
         copy.as = as;
+        copy.stmMode = stmMode;
         copy.customAcceleration = customAcceleration;
         copy.customMaxTilt = customMaxTilt;
         copy.customMinSpeed = customMinSpeed;
@@ -90,6 +93,7 @@ public class TrainSettings {
         CompoundTag tag = new CompoundTag();
         tag.putString("TiltSetting", this.ts.toString());
         tag.putString("AccelerationSetting", this.as.toString());
+        tag.putString("StmMode", this.stmMode.name());
         tag.putDouble("CustomAcceleration", this.customAcceleration);
         tag.putFloat("CustomMaxTilt", this.customMaxTilt);
         tag.putDouble("CustomMinSpeed", this.customMinSpeed);
@@ -102,6 +106,7 @@ public class TrainSettings {
         TrainSettings settings = new TrainSettings();
         settings.ts = tiltFromString(tag.getString("TiltSetting"));
         settings.as = accelerationSetting.valueOf(tag.getString("AccelerationSetting"));
+        settings.stmMode = StmMode.fromString(tag.getString("StmMode"));
         settings.customAcceleration = tag.getDouble("CustomAcceleration");
         settings.customMaxTilt = tag.getFloat("CustomMaxTilt");
         settings.customMinSpeed = tag.getDouble("CustomMinSpeed");

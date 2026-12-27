@@ -254,6 +254,7 @@ public class ETCSGui extends DLWindow {
         addSoftKey(111, 353, 52, 37, "data_view", () -> { });
         addSoftKey(163, 353, 54, 37, "route_settings", this::openRouteSettings);
         addSoftKey(217, 353, 48, 37, "train_settings", this::openTrainSettings);
+        addSoftKey(265, 353, 53, 37, "stm", this::openStmSettings);
         // Message scrolling, above the bottom row.
         addSoftKey(243, 289, 34, 33, "scroll_up", () -> scrollMessages(1));
         addSoftKey(243, 322, 34, 31, "scroll_down", () -> scrollMessages(-1));
@@ -370,6 +371,14 @@ public class ETCSGui extends DLWindow {
         ETCS etcs = etcs();
         if (etcs == null) return;
         etcs.openTrainSettingsPage();
+        ETCSsounds.playBeepSound();
+    }
+
+    /** STM key: switch the active train control / STM transmission module. */
+    private void openStmSettings() {
+        ETCS etcs = etcs();
+        if (etcs == null) return;
+        etcs.openStmSettingsPage();
         ETCSsounds.playBeepSound();
     }
 

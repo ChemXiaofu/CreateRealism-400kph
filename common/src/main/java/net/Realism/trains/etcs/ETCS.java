@@ -81,7 +81,7 @@ public class ETCS {
     // DMI settings pages: drawn in place of the route overview / target panel while open
     // (focused cab screen only, client side).
     private boolean routeSettingsOpen = false;
-    /** 0 = route guidance menu, 1 = station list, 2 = train settings. */
+    /** 0 = route guidance menu, 1 = station list, 2 = train settings, 3 = STM system switch. */
     private int routeSettingsPage = 0;
     private int routeSettingsIndex = 0;
     private int routeSettingsScroll = 0;
@@ -108,6 +108,9 @@ public class ETCS {
     private static final int STATION_ROW_H = 18;
     private static final int TRAIN_SETTINGS_TOP = SETTINGS_Y + 34;
     private static final int TRAIN_SETTINGS_ROW_H = 22;
+    private static final int STM_PAGE = 3;
+    private static final int STM_MENU_TOP = SETTINGS_Y + 32;
+    private static final int STM_MENU_ROW_H = 24;
 
     // Train settings page (page 2), edited as a draft and committed by ENTER.
     private TrainSettings trainSettingsDraft;
@@ -370,19 +373,57 @@ public class ETCS {
 
         // Render ETCS limits display
         renderETCSlimits(graphics, posestack, xPos + 10, yPos + 10);
-        if (!routeSettingsOpen) {
-            renderOverviewItems(graphics, xPos, yPos, zoom);
-            renderTurnMarkers(graphics, xPos, yPos, zoom);
+        StmMode stmMode = activeStmMode();
+        if (stmMode == StmMode.OFF) {
+            renderEtcsModeElements(graphics, posestack, xPos, yPos, zoom);
+        } else {
+            renderStmModeElements(graphics, posestack, xPos, yPos, zoom, stmMode);
         }
-        renderBrakingCurve(graphics, posestack, xPos-12, yPos+5);
-        renderGuidanceCells(graphics, xPos, yPos);
-        renderMessages(graphics, xPos, yPos);
-        renderTargetPanel(graphics, posestack, xPos, yPos);
+        renderStmButton(graphics, xPos, yPos, stmMode);
         if (routeSettingsOpen) {
             renderRouteSettings(graphics, xPos, yPos);
         }
         updateWarningLoop();
         posestack.popPose();
+    }
+
+    /** The active STM / train control system of this train; OFF means native ETCS. */
+    private StmMode activeStmMode() {
+        return currentTrainSettings().stmMode;
+    }
+
+    /** Native ETCS DMI elements (STM OFF). */
+    private void renderEtcsModeElements(GuiGraphics graphics, PoseStack posestack, int xPos, int yPos, int zoom) {
+        if (!routeSettingsOpen) {
+            renderOverviewItems(graphics, xPos, yPos, zoom);
+            renderTurnMarkers(graphics, xPos, yPos, zoom);
+        }
+        renderBrakingCurve(graphics, posestack, xPos - 12, yPos + 5);
+        renderGuidanceCells(graphics, xPos, yPos);
+        renderMessages(graphics, xPos, yPos);
+        renderTargetPanel(graphics, posestack, xPos, yPos);
+    }
+
+    /**
+     * STM modes keep the same DMI background and only swap individual display elements.
+     * Reserved modes reuse the base element set until their supervision logic is added.
+     */
+    private void renderStmModeElements(GuiGraphics graphics, PoseStack posestack, int xPos, int yPos, int zoom,
+                                       StmMode mode) {
+        renderEtcsModeElements(graphics, posestack, xPos, yPos, zoom);
+        // Per-mode element differences (PZB/LZB, France) will be dispatched here.
+    }
+
+    /** STM soft key on the bottom bezel: amber plus a lamp when an STM module is active. */
+    private void renderStmButton(GuiGraphics graphics, int xPos, int yPos, StmMode mode) {
+        boolean active = mode != StmMode.OFF;
+        Font font = Minecraft.getInstance().font;
+        String label = "STM";
+        graphics.drawString(font, label, xPos + 265 + (53 - font.width(label)) / 2,
+                yPos + 368, active ? 0xFFFFB300 : 0xFFD6D9DF, false);
+        if (active) {
+            graphics.fill(xPos + 307, yPos + 360, xPos + 312, yPos + 365, 0xFFFFB300);
+        }
     }
 
     /**
@@ -527,6 +568,13 @@ public class ETCS {
         routeSettingsIndex = 0;
     }
 
+    /** Opens the STM / train control system switch page, highlighting the active mode. */
+    public void openStmSettingsPage() {
+        routeSettingsOpen = true;
+        routeSettingsPage = STM_PAGE;
+        routeSettingsIndex = Math.max(0, activeStmMode().ordinal());
+    }
+
     public void closeRouteSettings() {
         routeSettingsOpen = false;
         routeSettingsPage = 0;
@@ -553,6 +601,10 @@ public class ETCS {
             trainSettingsMove(delta);
             return;
         }
+        if (routeSettingsPage == STM_PAGE) {
+            routeSettingsIndex = Math.floorMod(routeSettingsIndex + delta, StmMode.values().length);
+            return;
+        }
         int size = routeSettingsPage == 0 ? ROUTE_MENU_ITEMS : routeSettingsFiltered.size();
         if (size <= 0) return;
         routeSettingsIndex = Math.floorMod(routeSettingsIndex + delta, size);
@@ -562,6 +614,10 @@ public class ETCS {
     /** ENTER on the focused screen: open the station list, clear the route, or apply a station. */
     public void routeSettingsAccept() {
         if (!routeSettingsOpen) return;
+        if (routeSettingsPage == STM_PAGE) {
+            stmSettingsAccept();
+            return;
+        }
         if (routeSettingsPage == 2) {
             trainSettingsAccept();
             return;
@@ -781,6 +837,35 @@ public class ETCS {
         RNetworking.sendToServer(new TrainSettingsSavePacket(committed, train.id));
     }
 
+    // ------------------------------------------------------------------ STM system switch
+
+    private void stmSettingsAccept() {
+        StmMode[] modes = StmMode.values();
+        if (routeSettingsIndex < 0 || routeSettingsIndex >= modes.length) return;
+        applyStmMode(modes[routeSettingsIndex]);
+    }
+
+    /**
+     * Switches the active train control / STM mode. The choice is stored in the train's
+     * settings so it persists and syncs like tilt and acceleration settings.
+     */
+    private void applyStmMode(StmMode mode) {
+        if (!mode.isSelectable()) {
+            ETCSMessages.push("stm", ETCSMessages.Severity.ADVISORY,
+                    Component.translatable("realism.etcs.msg.stm_unavailable").getString(), 3000);
+            return;
+        }
+        if (activeStmMode() != mode) {
+            TrainSettings updated = currentTrainSettings().copy();
+            updated.stmMode = mode;
+            saveTrainSettings(updated);
+            ETCSMessages.push("stm", ETCSMessages.Severity.INFO,
+                    Component.translatable("realism.etcs.msg.stm_mode",
+                            Component.translatable(mode.translationKey()).getString()).getString(), 4000);
+        }
+        closeRouteSettings();
+    }
+
     private static RouteGuidance currentGuidance() {
         Minecraft mc = Minecraft.getInstance();
         return mc.player == null ? null : RouteGuidanceManager.getClient(mc.player.getUUID());
@@ -857,6 +942,7 @@ public class ETCS {
         String title = Component.translatable(switch (routeSettingsPage) {
             case 0 -> "realism.etcs.route_settings.title";
             case 1 -> "realism.etcs.route_settings.select_station";
+            case STM_PAGE -> "realism.etcs.stm_settings.title";
             default -> "realism.etcs.train_settings.title";
         }).getString();
         graphics.drawString(font, fitText(font, title, w - 36), x0 + 7, y0 + 6, amber, false);
@@ -865,12 +951,14 @@ public class ETCS {
         switch (routeSettingsPage) {
             case 0 -> renderRouteSettingsMenu(graphics, font, x0, y0, w, amber, grey);
             case 1 -> renderRouteStationList(graphics, font, x0, y0, w, h, amber, grey);
+            case STM_PAGE -> renderStmSettings(graphics, font, x0, y0, w, amber, grey);
             default -> renderTrainSettings(graphics, font, x0, y0, w, amber, grey);
         }
 
         String hint = Component.translatable(switch (routeSettingsPage) {
             case 0 -> "realism.etcs.route_settings.hint_menu";
             case 1 -> "realism.etcs.route_settings.hint_list";
+            case STM_PAGE -> "realism.etcs.stm_settings.hint";
             default -> trainSettingsEditing
                     ? "realism.etcs.train_settings.edit_hint"
                     : "realism.etcs.train_settings.hint";
@@ -892,8 +980,17 @@ public class ETCS {
         return switch (routeSettingsPage) {
             case 0 -> clickRouteMenuRow(dmiY);
             case 1 -> clickStationRow(dmiY);
+            case STM_PAGE -> clickStmRow(dmiY);
             default -> clickTrainSettingRow(dmiY);
         };
+    }
+
+    private boolean clickStmRow(double dmiY) {
+        int row = rowAt(dmiY, STM_MENU_TOP, STM_MENU_ROW_H, StmMode.values().length);
+        if (row < 0) return false;
+        routeSettingsIndex = row;
+        stmSettingsAccept();
+        return true;
     }
 
     private boolean clickRouteMenuRow(double dmiY) {
@@ -1008,6 +1105,27 @@ public class ETCS {
 
         String position = (routeSettingsIndex + 1) + "/" + size;
         graphics.drawString(font, position, x0 + w - 8 - font.width(position), y0 + 7, grey, false);
+    }
+
+    /** STM / train control system switch page, showing the active mode and reserved ones. */
+    private void renderStmSettings(GuiGraphics graphics, Font font, int x0, int y0, int w,
+                                   int amber, int grey) {
+        StmMode active = activeStmMode();
+        StmMode[] modes = StmMode.values();
+        int rowY = y0 + (STM_MENU_TOP - SETTINGS_Y);
+        for (int i = 0; i < modes.length; i++) {
+            StmMode mode = modes[i];
+            String label = Component.translatable(mode.translationKey()).getString();
+            String status = mode == active
+                    ? Component.translatable("realism.etcs.stm_settings.active").getString()
+                    : (mode.isSelectable() ? ""
+                    : Component.translatable("realism.etcs.stm_settings.unavailable").getString());
+            drawTrainSettingsRow(graphics, font, x0, w, rowY + i * STM_MENU_ROW_H,
+                    label, status, i == routeSettingsIndex, false, amber);
+        }
+        String note = Component.translatable("realism.etcs.stm_settings.note").getString();
+        graphics.drawString(font, fitText(font, note, w - 14),
+                x0 + 7, rowY + modes.length * STM_MENU_ROW_H + 12, 0xFF6E7787, false);
     }
 
     private void renderTrainSettings(GuiGraphics graphics, Font font, int x0, int y0, int w,
