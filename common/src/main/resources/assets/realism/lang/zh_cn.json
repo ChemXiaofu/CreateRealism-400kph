@@ -97,7 +97,5 @@
   "realism.gui.etcs.key.stm": "STM 系统切换",
   "realism.gui.etcs.cbtc.menu": "菜单",
   "realism.gui.etcs.cbtc.destination": "终点站:",
-  "realism.gui.etcs.cbtc.next_station": "下一站:",
-  "realism.gui.etcs.lzb.soll": "允许速度",
-  "realism.gui.etcs.lzb.ziel": "目标速度"
+  "realism.gui.etcs.cbtc.next_station": "下一站:"
 }

@@ -371,10 +371,16 @@ public class ETCS {
             // ETCS-only artwork baked into the bezel before any live element is drawn.
             renderStmBackdrop(graphics, xPos, yPos);
         }
+        if (stmMode.isPzbLzb()) {
+            // ICE 4 MFD layout: the target-distance column needs room left of the dial, so
+            // the baked dial art is moved right; needle and marker follow it (no kph plate).
+            renderLzbDialShift(graphics, xPos, yPos, zoom);
+        }
+        int dialShift = stmMode.isPzbLzb() ? Lzb.DIAL_SHIFT : 0;
 
         // Render the speedometer needle
         posestack.pushPose();
-        posestack.translate(xPos + 145, yPos + 125, 0);
+        posestack.translate(xPos + 145 + dialShift, yPos + 125, 0);
 
         // STM systems (PZB/LZB, TVM430, CBTC) are metric only: their dials always use km/h,
         // whatever the ETCS unit preference is.
@@ -391,27 +397,29 @@ public class ETCS {
                 49, 112,   // width and height to render
                 49, 112);
         posestack.popPose();
-        //Render the speedometer label
-        posestack.pushPose();
-        posestack.translate(xPos + 21, yPos + 221, 0);
-        if(useMph) {
-            RenderSystem.setShaderTexture(0, new ResourceLocation("realism:textures/mph.png"));
-            graphics.blit(new ResourceLocation("realism:textures/mph.png"),
-                    0, 0,   // screen position
-                    0, 0,         // texture position (top left of texture)
-                    27, 15,   // width and height to render
-                    27, 15);
+        //Render the speedometer label (not in LZB mode: the ICE 4 MFD has no kph/mph plate)
+        if (!stmMode.isPzbLzb()) {
+            posestack.pushPose();
+            posestack.translate(xPos + 21 + dialShift, yPos + 221, 0);
+            if(useMph) {
+                RenderSystem.setShaderTexture(0, new ResourceLocation("realism:textures/mph.png"));
+                graphics.blit(new ResourceLocation("realism:textures/mph.png"),
+                        0, 0,   // screen position
+                        0, 0,         // texture position (top left of texture)
+                        27, 15,   // width and height to render
+                        27, 15);
 
+            }
+            else {
+                RenderSystem.setShaderTexture(0,new ResourceLocation("realism:textures/kph.png"));
+                graphics.blit(new ResourceLocation("realism:textures/kph.png"),
+                        0, 0,   // screen position
+                        0, 0,         // texture position (top left of texture)
+                        27, 15,   // width and height to render
+                        27, 15);
+            }
+            posestack.popPose();
         }
-        else {
-            RenderSystem.setShaderTexture(0,new ResourceLocation("realism:textures/kph.png"));
-            graphics.blit(new ResourceLocation("realism:textures/kph.png"),
-                    0, 0,   // screen position
-                    0, 0,         // texture position (top left of texture)
-                    27, 15,   // width and height to render
-                    27, 15);
-        }
-        posestack.popPose();
         // Play info sound when a new route is detected
         if (pendingBeepSound) {
             Minecraft mc = Minecraft.getInstance();
@@ -502,13 +510,19 @@ public class ETCS {
         if (mode == StmMode.STM_FRANCE) {
             renderTvm430(graphics, xPos, yPos);
         } else if (mode.isPzbLzb()) {
-            renderLzb(graphics, posestack, xPos, yPos);
+            renderLzb(graphics, xPos, yPos);
         } else {
             // STM systems without their own supervision do not use the ETCS warning loop.
             stopWarningLoop();
         }
         renderStmModeIndicator(graphics, xPos, yPos, mode);
-        renderMessages(graphics, xPos, yPos);
+        if (mode.isPzbLzb()) {
+            // The ICE 4 MFD layout puts the big target speed under the dial, so the message
+            // window moves into the blanked planning area on the right.
+            renderMessages(graphics, xPos, yPos, 286, 140, 486, 236);
+        } else {
+            renderMessages(graphics, xPos, yPos);
+        }
         // The target station panel sits below the blanked planning area and is not ETCS-only
         // supervision art: keep the destination / next-station info visible in STM modes.
         renderTargetPanel(graphics, posestack, xPos, yPos);
@@ -517,11 +531,13 @@ public class ETCS {
     // ------------------------------------------------------------------ LZB (STM PZB/LZB)
 
     /**
-     * LZB supervision on the ETCS bezel: live allowed-speed arc around the dial (same
-     * braking-curve value as ETCS, capped at 300 km/h) plus the Vsoll / Vziel / target
-     * distance display in the blanked planning area. Overspeed only warns, never brakes.
+     * LZB supervision on the ETCS bezel, laid out like the ICE 4 MFD: target-distance column
+     * left of the dial (dial art shifted right by {@link Lzb#DIAL_SHIFT}), big slanted yellow
+     * target speed under the dial, and a single red Vsoll triangle on the dial rim. There is
+     * no outer speed arc in LZB mode (the MFD has none; the yellow marker on the real dial is
+     * AFB speed and is not drawn). Overspeed only warns, never brakes.
      */
-    private void renderLzb(GuiGraphics graphics, PoseStack posestack, int xPos, int yPos) {
+    private void renderLzb(GuiGraphics graphics, int xPos, int yPos) {
         double actualSpeed = Math.abs(train.speed * 20.0 * 3.6);
         double allowed = Math.max(0.0, speedLimit);
         double currentMax = Lzb.currentMaxKmh(cachedSpeedLimits);
@@ -534,14 +550,21 @@ public class ETCS {
             stopWarningLoop();
         }
 
-        // Live curve colour follows the ETCS braking curve: red over the allowed speed,
-        // yellow while the curve is dropping / the braking zone is near, grey otherwise.
-        boolean approaching = distanceToSignal <= (cachedWarningBrakingDist * 1.5) + 100;
-        int curveColor = actualSpeed > allowed ? 0xFFFF0000
-                : (cachedCurveIsDropping || approaching ? 0xFFFFFF00 : 0xFF888888);
-        optimizedRenderSpeedCurve(graphics, posestack, xPos + 143, yPos + 124, allowed, curveColor, false);
-
+        Lzb.renderAllowedMarker(graphics, xPos, yPos, allowed);
         Lzb.render(graphics, Minecraft.getInstance().font, xPos, yPos, allowed, target, overspeed);
+    }
+
+    /**
+     * Moves the dial art baked into the ETCS bezel to the right by {@link Lzb#DIAL_SHIFT}:
+     * blanks the original dial rect and blits the same region of the zoom texture at the
+     * shifted position. The right edge of the copied rect stops at x276 so the divider and
+     * the blanked planning area (x280-491) stay untouched.
+     */
+    private void renderLzbDialShift(GuiGraphics graphics, int xPos, int yPos, int zoom) {
+        ResourceLocation tex = new ResourceLocation(String.format("realism:textures/etcszoom%d.png", zoom));
+        int sx = Lzb.DIAL_SRC_X, sy = Lzb.DIAL_SRC_Y, sw = Lzb.DIAL_SRC_W, sh = Lzb.DIAL_SRC_H;
+        graphics.fill(xPos + sx, yPos + sy, xPos + sx + sw, yPos + sy + sh, DMI_BG);
+        graphics.blit(tex, xPos + sx + Lzb.DIAL_SHIFT, yPos + sy, sx, sy, sw, sh, 536, 401);
     }
 
     // ------------------------------------------------------------------ TVM430 (STM France)
@@ -819,13 +842,18 @@ public class ETCS {
      * HH:MM timestamp and wrapped text of the newest queued message. Dark when empty.
      */
     private void renderMessages(GuiGraphics graphics, int xPos, int yPos) {
+        renderMessages(graphics, xPos, yPos, 61, 246, 243, 353);
+    }
+
+    /** Message window inside the explicit panel rect (x0,y0)-(x1,y1), relative to the DMI origin. */
+    private void renderMessages(GuiGraphics graphics, int xPos, int yPos, int rx0, int ry0, int rx1, int ry1) {
         ETCSMessages.Entry entry = ETCSMessages.current();
         if (entry == null) return;
 
-        int x0 = xPos + 61;
-        int y0 = yPos + 246;
-        int x1 = xPos + 243;
-        int y1 = yPos + 353;
+        int x0 = xPos + rx0;
+        int y0 = yPos + ry0;
+        int x1 = xPos + rx1;
+        int y1 = yPos + ry1;
         int border = entry.severity().border;
         graphics.fill(x0, y0, x1, y0 + 1, border);
         graphics.fill(x0, y1 - 1, x1, y1, border);

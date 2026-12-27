@@ -97,7 +97,5 @@
   "realism.gui.etcs.key.stm": "STM System Switch",
   "realism.gui.etcs.cbtc.menu": "MENU",
   "realism.gui.etcs.cbtc.destination": "Dest:",
-  "realism.gui.etcs.cbtc.next_station": "Next:",
-  "realism.gui.etcs.lzb.soll": "Allowed",
-  "realism.gui.etcs.lzb.ziel": "Target"
+  "realism.gui.etcs.cbtc.next_station": "Next:"
 }
