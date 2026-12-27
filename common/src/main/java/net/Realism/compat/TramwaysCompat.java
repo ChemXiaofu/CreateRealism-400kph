@@ -40,7 +40,9 @@ public class TramwaysCompat {
 
             cachedSpeedLimits = new ArrayList<>();
             boolean first = true;
-            int LastLimit = 300;
+            // Fallback permanent limit in km/h when no previous limit is known: the ETCS ceiling
+            // (this used to be 300 from the old 300 km/h supervision cap).
+            int LastLimit = 400;
             for (SignalFinder.TramSignInfo sign : s.getTramSigns()) {
                 if (sign == null || sign.getSign() == null) continue;
                 Couple<Set<TramSignPoint.SignData>> sides = null;
@@ -100,7 +102,8 @@ public class TramwaysCompat {
                     if (demand instanceof TemporaryEndSignDemand && !first) {
                         cachedSpeedLimits.add(new ETCS.SpeedLimit(sign.getDistance(), LastLimit));}
                     else if (demand instanceof TemporaryEndSignDemand && first) {
-                       double tempSpeedLimit = 300.0;
+                       // Same ETCS-ceiling fallback as LastLimit (was 300 from the old cap).
+                       double tempSpeedLimit = 400.0;
                         try {
                             java.lang.reflect.Field tempSPeedLimitField = findField(train.getClass(), "tramways$storedPermanent");
                             if (tempSPeedLimitField != null) {

@@ -2337,6 +2337,10 @@ public class ETCS {
         etcsData.putBoolean("curveIsDropping", cachedCurveIsDropping);
         etcsData.putDouble("allowedSpeed", cachedAllowedSpeed);
         etcsData.putInt("zoom", zoom);
+        // Version marker: tells loadFromNBT that trackspeedlimit was written under the 400 km/h
+        // ceiling. Older saves baked in the old 300/420 defaults, which would otherwise keep
+        // capping the ETCS limit after upgrading an existing world.
+        etcsData.putInt("limitVersion", 1);
         etcsData.putInt("trackspeedlimit", trackspeedlimit);
         etcsData.putDouble("distToDestination", cachedDistToDestination);
         etcsData.putBoolean("destBehind", cachedDestBehind);
@@ -2381,7 +2385,14 @@ public class ETCS {
         this.cachedCurveIsDropping = etcsData.getBoolean("curveIsDropping");
         this.cachedAllowedSpeed = etcsData.getDouble("allowedSpeed");
         this.zoom = etcsData.getInt("zoom");
-        this.trackspeedlimit = etcsData.getInt("trackspeedlimit");
+        if (etcsData.contains("limitVersion")) {
+            this.trackspeedlimit = Math.min(400, Math.max(0, etcsData.getInt("trackspeedlimit")));
+        } else {
+            // Legacy save (old 300 / 420 ceiling): discard the stale value and start from the
+            // ETCS ceiling. Any active tramways limit is re-applied from the saved speed-limit
+            // list once its sign is passed again.
+            this.trackspeedlimit = 400;
+        }
         this.cachedDistToDestination = etcsData.contains("distToDestination") ? etcsData.getDouble("distToDestination") : -1;
         this.cachedDestBehind = etcsData.getBoolean("destBehind");
         this.cachedTurnDir = RouteTurnFinder.TurnDir.fromByte(etcsData.getByte("turnDir"));
