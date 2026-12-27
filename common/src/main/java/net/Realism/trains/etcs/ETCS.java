@@ -325,6 +325,7 @@ public class ETCS {
                 536, 401);  // texture width and height
 
         StmMode stmMode = activeStmMode();
+        if (stmMode != StmMode.STM_FRANCE) lastTvmSpeed = -1;
         if (!stmMode.isEtcs()) {
             // STM systems do not use the ETCS speed arc or planning area: blank the
             // ETCS-only artwork baked into the bezel before any live element is drawn.
@@ -419,10 +420,112 @@ public class ETCS {
      */
     private void renderStmModeElements(GuiGraphics graphics, PoseStack posestack, int xPos, int yPos, int zoom,
                                        StmMode mode) {
-        // Native ETCS supervision is inactive, so a warning tone left running must stop.
-        stopWarningLoop();
+        if (mode == StmMode.STM_FRANCE) {
+            renderTvm430(graphics, xPos, yPos);
+        } else {
+            // STM systems without their own supervision do not use the ETCS warning loop.
+            stopWarningLoop();
+        }
         renderStmModeIndicator(graphics, xPos, yPos, mode);
         renderMessages(graphics, xPos, yPos);
+    }
+
+    // ------------------------------------------------------------------ TVM430 (STM France)
+
+    private static final int TVM_CENTER_X = 385;
+    private static final int TVM_CENTER_Y = 120;
+    private static final int TVM_DIGIT_SPACING = 58;
+    private static final long TVM_FLASH_HALF_PERIOD_MS = 450;
+    /** Last displayed TVM speed, used to play the indication-change tone. */
+    private int lastTvmSpeed = -1;
+
+    /**
+     * TVM430 cab indication on the right-hand panel (one row of three digits, speed
+     * ladder 320..000). Overspeed only raises the audible warning, the mod never brakes.
+     */
+    private void renderTvm430(GuiGraphics graphics, int xPos, int yPos) {
+        double maxDecel = train.acceleration() * 2f * 400;
+        double distance = deadReckoned(distanceToSignal);
+        Tvm430.Indication indication = Tvm430.evaluate(distance, maxDecel);
+
+        double actualSpeed = Math.abs(train.speed * 20.0 * 3.6);
+        double allowedSpeed = Tvm430.allowedSpeedKmh(distance, maxDecel);
+        if (Tvm430.isOverspeed(actualSpeed, allowedSpeed)) {
+            startWarningLoop();
+        } else {
+            stopWarningLoop();
+        }
+
+        if (lastTvmSpeed != -1 && lastTvmSpeed != indication.speed()) {
+            playBeepSound();
+        }
+        lastTvmSpeed = indication.speed();
+
+        boolean visible = !indication.flashing()
+                || ((System.currentTimeMillis() / TVM_FLASH_HALF_PERIOD_MS) & 1L) == 0L;
+        if (!visible) return;
+
+        Font font = Minecraft.getInstance().font;
+        String text = String.format("%03d", indication.speed());
+        int baseX = xPos + TVM_CENTER_X;
+        int cy = yPos + TVM_CENTER_Y;
+
+        if (indication.kind() == Tvm430.Kind.STOP) {
+            // Red cells, white diamond badges, black "000".
+            for (int i = 0; i < 3; i++) {
+                int cx = baseX + (i - 1) * TVM_DIGIT_SPACING;
+                fillRoundedRect(graphics, cx - 24, cy - 25, cx + 24, cy + 25, 6, 0xFFD62828);
+                fillDiamond(graphics, cx, cy, 21, 0xFFF2F2FA);
+                drawTvmDigit(graphics, font, text.charAt(i), cx, cy, 3.0f, 0xFF05070A);
+            }
+            return;
+        }
+
+        boolean lineSpeed = indication.kind() == Tvm430.Kind.LINE;
+        for (int i = 0; i < 3; i++) {
+            int cx = baseX + (i - 1) * TVM_DIGIT_SPACING;
+            if (lineSpeed) {
+                // Green badge, black digits: line speed.
+                fillRoundedRect(graphics, cx - 20, cy - 23, cx + 20, cy + 23, 6, 0xFF35E05A);
+                drawTvmDigit(graphics, font, text.charAt(i), cx, cy, 3.6f, 0xFF05070A);
+            } else {
+                // White diamond badge, black digit: warning.
+                fillDiamond(graphics, cx, cy, 24, 0xFFF2F2FA);
+                drawTvmDigit(graphics, font, text.charAt(i), cx, cy, 3.5f, 0xFF05070A);
+            }
+        }
+    }
+
+    /** Chamfered rectangle approximating the rounded badge of the TVM display. */
+    private static void fillRoundedRect(GuiGraphics graphics, int x0, int y0, int x1, int y1, int r, int color) {
+        graphics.fill(x0 + r, y0, x1 - r, y1, color);
+        graphics.fill(x0, y0 + r, x1, y1 - r, color);
+        graphics.fill(x0 + 2, y0 + 2, x1 - 2, y1 - 2, color);
+    }
+
+    /** Filled diamond (square rotated 45 degrees) with the given half-diagonal radius. */
+    private static void fillDiamond(GuiGraphics graphics, int cx, int cy, int radius, int color) {
+        float half = radius / (float) Math.sqrt(2.0);
+        PoseStack pose = graphics.pose();
+        pose.pushPose();
+        pose.translate(cx, cy, 0f);
+        pose.mulPose(Axis.ZP.rotationDegrees(45f));
+        graphics.fill(Math.round(-half), Math.round(-half), Math.round(half), Math.round(half), color);
+        pose.popPose();
+    }
+
+    /** Draws one TVM digit centered on (cx, cy) at the given scale. */
+    private static void drawTvmDigit(GuiGraphics graphics, Font font, char digit, int cx, int cy,
+                                     float scale, int color) {
+        String text = String.valueOf(digit);
+        float width = font.width(text) * scale;
+        float height = font.lineHeight * scale;
+        PoseStack pose = graphics.pose();
+        pose.pushPose();
+        pose.translate(cx - width / 2f, cy - height / 2f, 0f);
+        pose.scale(scale, scale, 1f);
+        graphics.drawString(font, text, 0, 0, color, false);
+        pose.popPose();
     }
 
     /**
