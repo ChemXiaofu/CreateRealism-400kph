@@ -11,11 +11,11 @@ public enum StmMode {
     /** No STM transmission module: native ETCS (the default). */
     OFF(null, null),
     /** German PZB / LZB STM (reserved; uses the DMI frame without the ETCS supervision art). */
-    STM_PZB_LZB("STM", "PZB/LZB"),
+    STM_PZB_LZB(null, null),
     /** French TVM430 STM (cab signalling); uses the DMI frame without the ETCS elements. */
     STM_FRANCE("STM", "France"),
-    /** CBTC: needs a different DMI layout, not implemented yet. */
-    CBTC("CBTC", null);
+    /** CBTC: has its own separate DMI layout, not implemented yet; no indicator is drawn. */
+    CBTC(null, null);
 
     private final String indicatorTop;
     private final String indicatorBottom;
@@ -30,13 +30,18 @@ public enum StmMode {
         return this != CBTC;
     }
 
+    /** True for the PZB/LZB STM, drawn as "PZB" over a rising diagonal over "LZB". */
+    public boolean isPzbLzb() {
+        return this == STM_PZB_LZB;
+    }
+
     /** True for native ETCS, i.e. no STM module is engaged. */
     public boolean isEtcs() {
         return this == OFF;
     }
 
     /**
-     * Top line of the mode indicator drawn in the first mode cell ("STM" for STM modes).
+     * Top line of the mode indicator drawn in the first mode cell ("STM" for STM France).
      * Null leaves the cell blank.
      */
     public String indicatorTop() {

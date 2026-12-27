@@ -442,9 +442,14 @@ public class ETCS {
 
     /**
      * Draws the two-line "STM" / system-name indicator inside the first mode cell
-     * (x11-59, y245-281); the cell below stays blank.
+     * (x11-59, y245-281); the cell below stays blank. PZB/LZB uses its own
+     * "PZB" + diagonal + "LZB" layout.
      */
     private void renderStmModeIndicator(GuiGraphics graphics, int xPos, int yPos, StmMode mode) {
+        if (mode.isPzbLzb()) {
+            renderStmPzbLzbIndicator(graphics, xPos, yPos);
+            return;
+        }
         String top = mode.indicatorTop();
         String bottom = mode.indicatorBottom();
         boolean hasTop = top != null && !top.isEmpty();
@@ -469,6 +474,57 @@ public class ETCS {
         float y = cellY + (cellH - baseHeight * scale) / 2f;
         if (hasTop) y = drawStmIndicatorLine(graphics, font, top, cellX, cellW, y, scale, gap);
         if (hasBottom) drawStmIndicatorLine(graphics, font, bottom, cellX, cellW, y, scale, gap);
+    }
+
+    /**
+     * PZB/LZB mode indicator in the first mode cell: "PZB" toward the upper left,
+     * "LZB" toward the lower right, and a thin diagonal rising left-to-right between them.
+     */
+    private void renderStmPzbLzbIndicator(GuiGraphics graphics, int xPos, int yPos) {
+        final String top = "PZB";
+        final String bottom = "LZB";
+        Font font = Minecraft.getInstance().font;
+        int widest = Math.max(font.width(top), font.width(bottom));
+        if (widest <= 0) return;
+
+        final int cellX = xPos + 11, cellY = yPos + 245, cellW = 49, cellH = 37;
+        final int slashGap = 4;
+        int baseHeight = font.lineHeight * 2 + slashGap;
+        float scale = Math.min(2f, (cellW - 8f) / widest);
+        scale = Math.min(scale, (cellH - 4f) / baseHeight);
+
+        float blockH = baseHeight * scale;
+        float topY = cellY + (cellH - blockH) / 2f;
+        drawStmIndicatorLineAt(graphics, font, top, cellX + cellW * 0.36f, topY, scale);
+
+        float gapTop = topY + font.lineHeight * scale;
+        float gapBottom = gapTop + slashGap * scale;
+        float slashX0 = cellX + cellW * 0.18f;
+        float slashX1 = cellX + cellW * 0.82f;
+        int thickness = Math.max(1, Math.round(scale * 0.75f));
+        int slashLen = Math.max(1, Math.round(slashX1 - slashX0));
+        int xStart = Math.round(slashX0);
+        for (int px = 0; px < slashLen; px++) {
+            float t = px / (float) Math.max(1, slashLen - 1);
+            float centerY = gapBottom + (gapTop - gapBottom) * t;
+            int y0 = Math.round(centerY - thickness / 2f);
+            graphics.fill(xStart + px, y0, xStart + px + 1, y0 + thickness, 0xFFF2F2FA);
+        }
+
+        float bottomY = topY + (font.lineHeight + slashGap) * scale;
+        drawStmIndicatorLineAt(graphics, font, bottom, cellX + cellW * 0.64f, bottomY, scale);
+    }
+
+    /** Draws one horizontally centered line at the given center x. */
+    private static void drawStmIndicatorLineAt(GuiGraphics graphics, Font font, String text,
+                                               float centerX, float y, float scale) {
+        float width = font.width(text) * scale;
+        PoseStack pose = graphics.pose();
+        pose.pushPose();
+        pose.translate(centerX - width / 2f, y, 0f);
+        pose.scale(scale, scale, 1f);
+        graphics.drawString(font, text, 0, 0, 0xFFF2F2FA, false);
+        pose.popPose();
     }
 
     /** Draws one centered line and returns the top y of the next line. */
