@@ -52,13 +52,25 @@ public class SignalFinder {
      */
     public static SignalScanResult scanAheadForSignals(Train train, double maxDistance, boolean isMovingBackward,
                                                        RouteGuidance guidance) {
+        return scanAheadForSignals(train, maxDistance, isMovingBackward, guidance, false);
+    }
+
+    /**
+     * Same scan with an optional moving-block mode (CBTC): blocked signal blocks that are only
+     * occupied by other trains no longer stop the scan at the block boundary. Instead a
+     * {@link MovingBlock.Scout} stops the travel one safety margin before the nearest other
+     * train on the scanned path, so the resulting stop target moves with that train. Manual red
+     * signals, conflicting route reservations and cross-signal interlocking still stop the scan.
+     */
+    public static SignalScanResult scanAheadForSignals(Train train, double maxDistance, boolean isMovingBackward,
+                                                       RouteGuidance guidance, boolean movingBlock) {
         SignalScanResult result = new SignalScanResult();
 
         if (train.graph == null)
             return result;
 
         // Create a signal scout starting at appropriate point based on direction
-        TravellingPoint scout = new TravellingPoint();
+        TravellingPoint scout = movingBlock ? new MovingBlock.Scout(train) : new TravellingPoint();
         TravellingPoint startPoint;
 
         if (isMovingBackward) {
@@ -144,8 +156,11 @@ public class SignalFinder {
 
                     boolean primary = entering.equals(signal.groups.getFirst());
                     boolean crossSignal = signal.types.get(primary) == SignalType.CROSS_SIGNAL;
-                    boolean occupied = isOccupiedForScan(train, signalEdgeGroup,
-                            signal.isForcedRed(nodes.getSecond()), guidance);
+                    boolean occupied = movingBlock
+                            ? isOccupiedForMovingBlock(train, signal, nodes.getSecond(), entering,
+                                    signalEdgeGroup, guidance)
+                            : isOccupiedForScan(train, signalEdgeGroup,
+                                    signal.isForcedRed(nodes.getSecond()), guidance);
 
                     boolean crossSignalTracked = trackingCrossSignal.getValue() != null;
 
@@ -210,6 +225,39 @@ public class SignalFinder {
             }
             return fallback.apply(graph, pair);
         };
+    }
+
+    /**
+     * Occupancy test for moving-block CBTC. Pure block separation (a block occupied by another
+     * train) is not a stop target any more - the moving-block scout brakes towards the actual
+     * train instead. What remains is everything that is not block separation:
+     * <ul>
+     *   <li>manually forced-red signals;</li>
+     *   <li>a reservation held by another train on this or a conflicting (intersecting) block,
+     *       which keeps junction route locking intact;</li>
+     *   <li>cross-signal (diamond crossing) protection actually occupied by another train.</li>
+     * </ul>
+     */
+    private static boolean isOccupiedForMovingBlock(Train train, SignalBoundary signal, TrackNode approachNode,
+                                                    UUID groupId, SignalEdgeGroup group,
+                                                    RouteGuidance guidance) {
+        if (group == null || groupId == null) return false;
+        if (signal.isForcedRed(approachNode)) return true;
+        boolean ownGroupReservation = guidance != null && guidance.reservedGroups.contains(groupId);
+        if (group.reserved != null && !ownGroupReservation) return true;
+        for (SignalEdgeGroup intersecting : group.intersectingResolved) {
+            boolean ownReservation = guidance != null && guidance.reservedGroups.contains(intersecting.id);
+            if (!ownReservation && intersecting.reserved != null) return true;
+        }
+        boolean primary = groupId.equals(signal.groups.getFirst());
+        if (signal.types.get(primary) == SignalType.CROSS_SIGNAL && group.isOccupiedUnless(train)) {
+            for (SignalEdgeGroup intersecting : group.intersectingResolved) {
+                for (Train other : intersecting.trains) {
+                    if (other != train) return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

@@ -105,5 +105,16 @@
   "realism.gui.etcs.key.ato": "ATO Automatic Train Operation",
   "realism.gui.etcs.cbtc.menu": "MENU",
   "realism.gui.etcs.cbtc.destination": "Dest:",
-  "realism.gui.etcs.cbtc.next_station": "Next:"
+  "realism.gui.etcs.cbtc.next_station": "Next:",
+  "realism.gui.etcs.key.cbtc_menu": "CBTC Settings",
+  "realism.gui.etcs.cbtc.menu.title": "CBTC Settings",
+  "realism.gui.etcs.cbtc.menu.moving_block": "Block system",
+  "realism.etcs.cbtc.block.moving": "Moving block",
+  "realism.etcs.cbtc.block.quasi": "Quasi-moving block",
+  "realism.gui.etcs.cbtc.menu.margin": "Safety margin",
+  "realism.etcs.cbtc.margin.auto": "Auto (%s m)",
+  "realism.etcs.cbtc.margin.manual": "Manual (%s m)",
+  "realism.gui.etcs.cbtc.menu.back": "Back",
+  "realism.etcs.cbtc.menu.hint": "OK: change  MENU: close",
+  "realism.etcs.cbtc.menu.hint_edit": "UP/DOWN: adjust  OK: save"
 }

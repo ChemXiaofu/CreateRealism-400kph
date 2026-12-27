@@ -17,6 +17,8 @@ public final class TrainSettingsLimits {
         TrainSettings sanitized = settings.copy();
         double acceleration = Double.isFinite(sanitized.customAcceleration) ? sanitized.customAcceleration : 1.0;
         sanitized.customAcceleration = Math.max(0, Math.min(maxCustomAcceleration(), acceleration));
+        double margin = Double.isFinite(sanitized.cbtcMarginM) ? sanitized.cbtcMarginM : 0.0;
+        sanitized.cbtcMarginM = Math.max(0, Math.min(MovingBlock.MAX_MARGIN_M, margin));
         return sanitized;
     }
 }

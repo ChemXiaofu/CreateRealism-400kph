@@ -90,6 +90,15 @@ public class ETCS {
     private List<String> routeSettingsStations = List.of();
     private List<String> routeSettingsFiltered = List.of();
     private String routeSettingsQuery = "";
+    // CBTC's own settings menu (opened by the CBTC MENU key). Kept separate from the ETCS
+    // route/train/STM pages: it configures CBTC-only options (block system, safety margin).
+    private boolean cbtcMenuOpen = false;
+    private int cbtcMenuIndex = 0;
+    private boolean cbtcMarginEditing = false;
+    private boolean cbtcMarginEditFromAuto = false;
+    private boolean cbtcMarginTouched = false;
+    private double cbtcMarginDraft = 0;
+    private static final int CBTC_MENU_ROWS = 3;
     private static final int ROUTE_MENU_ITEMS = 3;
     private static final int ROUTE_SETTINGS_ROWS = 14;
     // Settings page geometry, in DMI texture units. Rendering and mouse hit-testing share
@@ -196,13 +205,16 @@ public class ETCS {
         // LZB supervises target distances up to 12.8 km; the ETCS planning zoom must not
         // shrink the LZB scan range (otherwise the target only appears once the train is
         // already within 4000/zoom metres, e.g. 2 km at zoom 2).
+        StmMode activeMode = activeStmMode();
+        // CBTC moving block: stop targets follow other trains instead of fixed block boundaries.
+        boolean cbtcMovingBlock = activeMode == StmMode.CBTC && isCbtcMovingBlockEnabled();
         double scanRange = 4000.0 / zoom;
-        if (activeStmMode().isPzbLzb()) {
+        if (activeMode.isPzbLzb()) {
             scanRange = Math.max(scanRange, Lzb.MAX_DISTANCE_M);
         }
         SignalScanResult s = guidance != null
-                ? SignalFinder.scanAheadForSignals(train, scanRange, backward, guidance)
-                : SignalFinder.scanAheadForSignals(train, scanRange, backward);
+                ? SignalFinder.scanAheadForSignals(train, scanRange, backward, guidance, cbtcMovingBlock)
+                : SignalFinder.scanAheadForSignals(train, scanRange, backward, null, cbtcMovingBlock);
 
         // Logic to decide whether to use previous scan result
         if (previousSignalScanResult != null) {
@@ -237,7 +249,6 @@ public class ETCS {
         float maxDeceleration = train.acceleration() * 2f * 400;
         // Each system supervises its own ceiling: ETCS 400, TVM430 320, LZB 300, CBTC 160.
         // The braking curve itself is the same ETCS calculation for all of them.
-        StmMode activeMode = activeStmMode();
         int effectiveTrackLimit = switch (activeMode) {
             case CBTC -> Math.min(trackspeedlimit, Cbtc.MAX_SPEED_KMH);
             case STM_PZB_LZB -> Math.min(trackspeedlimit, Lzb.MAX_SPEED_KMH);
@@ -360,6 +371,9 @@ public class ETCS {
             renderCbtcMode(graphics, xPos, yPos);
             if (routeSettingsOpen) {
                 renderRouteSettings(graphics, xPos, yPos);
+            }
+            if (cbtcMenuOpen) {
+                renderCbtcMenu(graphics, xPos, yPos);
             }
             updateWarningLoop();
             posestack.popPose();
@@ -501,7 +515,20 @@ public class ETCS {
         }
         long dayTime = mc.level != null ? mc.level.getDayTime() : 0L;
         Cbtc.render(graphics, xPos, yPos, actualSpeed, limit, deadReckoned(distanceToSignal),
-                destination, cachedNextStation, dayTime, routeSettingsOpen, isCbtcAtoEnabled());
+                destination, cachedNextStation, dayTime, routeSettingsOpen || cbtcMenuOpen,
+                isCbtcAtoEnabled());
+    }
+
+    /** CBTC's own settings menu overlay; independent from the ETCS settings pages. */
+    private void renderCbtcMenu(GuiGraphics graphics, int xPos, int yPos) {
+        TrainSettings settings = currentTrainSettings();
+        boolean movingBlock = settings == null || settings.cbtcMovingBlock;
+        boolean marginAuto = settings == null || settings.cbtcMarginM <= 0;
+        double effectiveMargin = MovingBlock.marginFor(train);
+        double autoMargin = MovingBlock.carriageLength(train);
+        Cbtc.renderMenu(graphics, Minecraft.getInstance().font, xPos, yPos, movingBlock,
+                effectiveMargin, marginAuto, autoMargin, cbtcMenuIndex,
+                cbtcMarginEditing, cbtcMarginDraft);
     }
 
     /** Native ETCS DMI elements (STM OFF). */
@@ -944,6 +971,7 @@ public class ETCS {
 
     /** Opens the in-DMI route guidance settings, replacing the route overview. */
     public void openRouteSettings() {
+        closeCbtcMenu();
         routeSettingsOpen = true;
         routeSettingsPage = 0;
         routeSettingsIndex = 0;
@@ -951,6 +979,7 @@ public class ETCS {
 
     /** Opens the train settings page in the same right-hand panel as route guidance. */
     public void openTrainSettingsPage() {
+        closeCbtcMenu();
         TrainSettings current = currentTrainSettings();
         trainSettingsDraft = current != null ? current.copy() : new TrainSettings();
         trainSettingsEditing = false;
@@ -961,6 +990,7 @@ public class ETCS {
 
     /** Opens the STM / train control system switch page, highlighting the active mode. */
     public void openStmSettingsPage() {
+        closeCbtcMenu();
         routeSettingsOpen = true;
         routeSettingsPage = STM_PAGE;
         routeSettingsIndex = Math.max(0, activeStmMode().ordinal());
@@ -1252,6 +1282,7 @@ public class ETCS {
                     Component.translatable("realism.etcs.msg.stm_mode",
                             Component.translatable(mode.translationKey()).getString()).getString(), 4000);
         }
+        closeCbtcMenu();
         closeRouteSettings();
     }
 
@@ -1293,6 +1324,107 @@ public class ETCS {
         }
         ETCSMessages.push("ato", ETCSMessages.Severity.WARNING,
                 Component.translatable(reasonKey).getString(), 3000);
+    }
+
+    /** True while CBTC uses moving block; false means quasi-moving block (fixed block boundaries). */
+    public boolean isCbtcMovingBlockEnabled() {
+        TrainSettings settings = currentTrainSettings();
+        return settings == null || settings.cbtcMovingBlock;
+    }
+
+    // ------------------------------------------------------------------ CBTC settings menu
+
+    public boolean isCbtcMenuOpen() {
+        return cbtcMenuOpen;
+    }
+
+    /** Opens or closes CBTC's own settings menu (MENU key on the CBTC screen). */
+    public void toggleCbtcMenu() {
+        if (cbtcMenuOpen) {
+            closeCbtcMenu();
+            return;
+        }
+        // The CBTC menu and the ETCS settings pages are mutually exclusive.
+        routeSettingsOpen = false;
+        routeSettingsPage = 0;
+        trainSettingsEditing = false;
+        trainSettingsDraft = null;
+        cbtcMenuOpen = true;
+        cbtcMenuIndex = 0;
+        cbtcMarginEditing = false;
+    }
+
+    public void closeCbtcMenu() {
+        cbtcMenuOpen = false;
+        cbtcMenuIndex = 0;
+        cbtcMarginEditing = false;
+    }
+
+    /** UP/DOWN: move the selection; while editing the margin they decrease / increase it by 1 m. */
+    public void cbtcMenuMove(int delta) {
+        if (!cbtcMenuOpen) return;
+        if (cbtcMarginEditing) {
+            cbtcMarginDraft = clamp(cbtcMarginDraft + delta, 0, MovingBlock.MAX_MARGIN_M);
+            cbtcMarginTouched = true;
+            return;
+        }
+        cbtcMenuIndex = Math.floorMod(cbtcMenuIndex + delta, CBTC_MENU_ROWS);
+    }
+
+    /** OK: toggle the block system, edit the margin, confirm the margin edit, or close on Back. */
+    public void cbtcMenuAccept() {
+        if (!cbtcMenuOpen) return;
+        if (cbtcMarginEditing) {
+            commitCbtcMarginEdit();
+            return;
+        }
+        switch (cbtcMenuIndex) {
+            case 0 -> {
+                TrainSettings current = currentTrainSettings();
+                if (current == null) return;
+                TrainSettings updated = current.copy();
+                updated.cbtcMovingBlock = !updated.cbtcMovingBlock;
+                saveTrainSettings(updated);
+            }
+            case 1 -> {
+                TrainSettings current = currentTrainSettings();
+                cbtcMarginEditFromAuto = current == null || current.cbtcMarginM <= 0;
+                cbtcMarginDraft = cbtcMarginEditFromAuto
+                        ? Math.round(MovingBlock.carriageLength(train))
+                        : Math.round(current.cbtcMarginM);
+                cbtcMarginTouched = false;
+                cbtcMarginEditing = true;
+            }
+            default -> closeCbtcMenu();
+        }
+    }
+
+    /** Commits a margin edit: zero means automatic (one carriage length). */
+    private void commitCbtcMarginEdit() {
+        if (!cbtcMarginEditing) return;
+        cbtcMarginEditing = false;
+        TrainSettings current = currentTrainSettings();
+        if (current == null) return;
+        TrainSettings updated = current.copy();
+        updated.cbtcMarginM = (cbtcMarginEditFromAuto && !cbtcMarginTouched)
+                ? 0.0
+                : clamp(cbtcMarginDraft, 0, MovingBlock.MAX_MARGIN_M);
+        saveTrainSettings(updated);
+    }
+
+    /** Mouse click inside the CBTC menu (DMI units). Returns true when the click was consumed. */
+    public boolean cbtcMenuClick(double dmiX, double dmiY) {
+        if (!cbtcMenuOpen) return false;
+        int row = Cbtc.menuRowAt(dmiX, dmiY);
+        if (row < 0) return Cbtc.menuPanelHit(dmiX, dmiY);
+        if (cbtcMarginEditing) {
+            commitCbtcMarginEdit();
+            cbtcMenuIndex = row;
+            return true;
+        }
+        cbtcMenuIndex = row;
+        cbtcMenuAccept();
+        return true;
     }
 
     /** True while CBTC ATO automatic train operation is engaged. */

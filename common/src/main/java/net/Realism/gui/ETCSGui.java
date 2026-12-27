@@ -268,8 +268,8 @@ public class ETCSGui extends DLWindow {
 
         // CBTC has its own screen and its own bottom menu bar (drawn by Cbtc), so its hit zones
         // replace the ETCS bezel keys above while the train is in CBTC mode.
-        addCbtcSoftKey(Cbtc.MENU_X, Cbtc.MENU_Y, Cbtc.MENU_W, Cbtc.MENU_H, "route_settings",
-                this::openRouteSettings);
+        addCbtcSoftKey(Cbtc.MENU_X, Cbtc.MENU_Y, Cbtc.MENU_W, Cbtc.MENU_H, "cbtc_menu",
+                this::toggleCbtcMenu);
         addCbtcSoftKey(Cbtc.BTN_MAIN_X, Cbtc.BTN_Y, Cbtc.BTN_MAIN_W, Cbtc.BTN_H, "main", this::mainKey);
         addCbtcSoftKey(Cbtc.BTN_ROUTE_X, Cbtc.BTN_Y, Cbtc.BTN_ROUTE_W, Cbtc.BTN_H, "route_settings",
                 this::openRouteSettings);
@@ -348,10 +348,16 @@ public class ETCSGui extends DLWindow {
         ETCSsounds.playBeepSound();
     }
 
-    /** Right-column arrows: only meaningful while the route settings menu is open. */
+    /** Right-column arrows: move the selection (or adjust the margin in the CBTC menu). */
     private void menuMove(int delta) {
         ETCS etcs = etcs();
-        if (etcs == null || !etcs.isRouteSettingsOpen()) return;
+        if (etcs == null) return;
+        if (etcs.isCbtcMenuOpen()) {
+            etcs.cbtcMenuMove(delta);
+            ETCSsounds.playBeepSound();
+            return;
+        }
+        if (!etcs.isRouteSettingsOpen()) return;
         etcs.routeSettingsMove(delta);
         ETCSsounds.playBeepSound();
     }
@@ -366,7 +372,13 @@ public class ETCSGui extends DLWindow {
     /** Knob glyph at the bottom right: accepts the highlighted menu entry. */
     private void menuAccept() {
         ETCS etcs = etcs();
-        if (etcs == null || !etcs.isRouteSettingsOpen()) return;
+        if (etcs == null) return;
+        if (etcs.isCbtcMenuOpen()) {
+            etcs.cbtcMenuAccept();
+            ETCSsounds.playBeepSound();
+            return;
+        }
+        if (!etcs.isRouteSettingsOpen()) return;
         etcs.routeSettingsAccept();
         ETCSsounds.playBeepSound();
     }
@@ -384,7 +396,10 @@ public class ETCSGui extends DLWindow {
      */
     private void mainKey() {
         ETCS etcs = etcs();
-        if (etcs != null && etcs.isTrainSettingsEditing()) {
+        if (etcs != null && etcs.isCbtcMenuOpen()) {
+            etcs.closeCbtcMenu();
+            ETCSsounds.playBeepSound();
+        } else if (etcs != null && etcs.isTrainSettingsEditing()) {
             etcs.cancelTrainSettingsEdit();
             ETCSsounds.playBeepSound();
         } else if (etcs != null && etcs.isRouteSettingsOpen()) {
@@ -397,6 +412,14 @@ public class ETCSGui extends DLWindow {
 
     private void scrollMessages(int delta) {
         ETCSMessages.scroll(delta);
+        ETCSsounds.playBeepSound();
+    }
+
+    /** CBTC MENU key: opens / closes CBTC's own settings menu (block system, safety margin). */
+    private void toggleCbtcMenu() {
+        ETCS etcs = etcs();
+        if (etcs == null) return;
+        etcs.toggleCbtcMenu();
         ETCSsounds.playBeepSound();
     }
 
@@ -539,7 +562,10 @@ public class ETCSGui extends DLWindow {
             addEventListener(DLGuiStandardEvents.ClickEvent.class, (src, e) -> {
                 ETCS etcs = etcs();
                 if (etcs == null) return false;
-                if (!etcs.routeSettingsClick(e.mouseX() / focusedScale, e.mouseY() / focusedScale)) {
+                double dmiX = e.mouseX() / focusedScale;
+                double dmiY = e.mouseY() / focusedScale;
+                boolean consumed = etcs.cbtcMenuClick(dmiX, dmiY) || etcs.routeSettingsClick(dmiX, dmiY);
+                if (!consumed) {
                     return false;
                 }
                 ETCSsounds.playBeepSound();

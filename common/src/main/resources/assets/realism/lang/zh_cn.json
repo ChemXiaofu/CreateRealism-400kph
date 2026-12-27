@@ -100,5 +100,16 @@
   "realism.gui.etcs.key.ato": "ATO 自动驾驶",
   "realism.gui.etcs.cbtc.menu": "菜单",
   "realism.gui.etcs.cbtc.destination": "终点站：",
-  "realism.gui.etcs.cbtc.next_station": "下一站："
+  "realism.gui.etcs.cbtc.next_station": "下一站：",
+  "realism.gui.etcs.key.cbtc_menu": "CBTC 设置",
+  "realism.gui.etcs.cbtc.menu.title": "CBTC 设置",
+  "realism.gui.etcs.cbtc.menu.moving_block": "闭塞制式",
+  "realism.etcs.cbtc.block.moving": "移动闭塞",
+  "realism.etcs.cbtc.block.quasi": "准移动闭塞",
+  "realism.gui.etcs.cbtc.menu.margin": "安全余量",
+  "realism.etcs.cbtc.margin.auto": "自动（%s m）",
+  "realism.etcs.cbtc.margin.manual": "手动（%s m）",
+  "realism.gui.etcs.cbtc.menu.back": "返回",
+  "realism.etcs.cbtc.menu.hint": "OK 切换  MENU 关闭",
+  "realism.etcs.cbtc.menu.hint_edit": "上下键调整  OK 保存"
 }

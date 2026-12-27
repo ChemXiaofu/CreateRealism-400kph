@@ -1,0 +1,197 @@
+package net.Realism.trains;
+
+import com.simibubi.create.Create;
+import com.simibubi.create.content.trains.entity.Carriage;
+import com.simibubi.create.content.trains.entity.Train;
+import com.simibubi.create.content.trains.entity.TravellingPoint;
+import com.simibubi.create.content.trains.graph.TrackEdge;
+import com.simibubi.create.content.trains.graph.TrackGraph;
+import com.simibubi.create.content.trains.graph.TrackNode;
+import net.Realism.Interfaces.ITrainInterface;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Moving-block (移动闭塞) support for the CBTC scan.
+ * <p>
+ * A {@link Scout} is a {@link TravellingPoint} that walks the scanned path exactly like the
+ * plain ETCS scan, but stops the travel one safety margin before the nearest other train on
+ * that path. The caller then uses the travelled distance as the stop target, so the braking
+ * curve closes to zero at the guard point instead of at a fixed block boundary.
+ * <p>
+ * The margin defaults to one carriage length of the driving train (measured from its leading
+ * and trailing points). If that cannot be measured, or if the driver overrides it from the CBTC
+ * settings menu, the manually configured {@link TrainSettings#cbtcMarginM} is used instead.
+ */
+public final class MovingBlock {
+    private MovingBlock() {}
+
+    /** Fallback guard distance (a typical carriage length) when nothing can be measured. */
+    public static final double FALLBACK_MARGIN_M = 25.0;
+    /** Manual margin limits, in metres. Zero means "automatic". */
+    public static final double MAX_MARGIN_M = 200.0;
+
+    /**
+     * Safety margin for the given train in metres: the manually configured value when set,
+     * otherwise one carriage length.
+     */
+    public static double marginFor(Train train) {
+        TrainSettings settings = train instanceof ITrainInterface rtrain ? rtrain.realism$getSettings() : null;
+        if (settings != null && settings.cbtcMarginM > 0) return settings.cbtcMarginM;
+        return carriageLength(train);
+    }
+
+    /**
+     * Measured length of the train's first carriage in metres, i.e. the distance between its
+     * outermost leading and trailing travelling points. Falls back to
+     * {@link #FALLBACK_MARGIN_M} when the geometry is unavailable.
+     */
+    public static double carriageLength(Train train) {
+        if (train == null || train.carriages == null || train.carriages.isEmpty() || train.graph == null) {
+            return FALLBACK_MARGIN_M;
+        }
+        try {
+            Carriage carriage = train.carriages.get(0);
+            TravellingPoint lead = carriage.getLeadingPoint();
+            TravellingPoint trail = carriage.getTrailingPoint();
+            if (lead == null || trail == null || lead.edge == null || trail.edge == null) {
+                return FALLBACK_MARGIN_M;
+            }
+            double length = lead.getPosition(train.graph).distanceTo(trail.getPosition(train.graph));
+            return length > 1.0 ? length : FALLBACK_MARGIN_M;
+        } catch (RuntimeException e) {
+            return FALLBACK_MARGIN_M;
+        }
+    }
+
+    /**
+     * Snapshot of every other train's carriage end points, indexed by the edge they sit on.
+     * Positions are stored in that edge's own coordinate system; the scout mirrors them when
+     * the point sits on the reverse directional edge.
+     */
+    private static final class Presence {
+        private final Map<TrackEdge, List<Double>> points = new HashMap<>();
+        private final double margin;
+
+        Presence(Train self, double margin) {
+            this.margin = margin;
+            if (self == null || self.graph == null) return;
+            for (Train other : Create.RAILWAYS.trains.values()) {
+                if (other == null || other == self || other.graph != self.graph) continue;
+                if (other.carriages == null) continue;
+                for (Carriage carriage : other.carriages) {
+                    if (carriage == null) continue;
+                    addPoint(carriage.getLeadingPoint());
+                    addPoint(carriage.getTrailingPoint());
+                }
+            }
+        }
+
+        private void addPoint(TravellingPoint point) {
+            if (point == null || point.edge == null) return;
+            double length = point.edge.getLength();
+            if (!(length > 0)) return;
+            double p = Math.max(0.0, Math.min(length, point.position));
+            points.computeIfAbsent(point.edge, k -> new ArrayList<>(4)).add(p);
+        }
+
+        List<Double> onEdge(TrackEdge edge) {
+            return edge == null ? null : points.get(edge);
+        }
+
+        double margin() {
+            return margin;
+        }
+    }
+
+    /**
+     * Travelling point used by the moving-block CBTC scan. It behaves like the plain point
+     * until an obstacle is reached, where it stops the travel at the guard point.
+     */
+    public static final class Scout extends TravellingPoint {
+        private final Presence presence;
+        private boolean blockedByTrain;
+
+        public Scout(Train self) {
+            this.presence = new Presence(self, marginFor(self));
+        }
+
+        @Override
+        protected Double edgeTraversedFrom(TrackGraph graph, boolean forward,
+                                           IEdgePointListener edgePointListener, ITurnListener turnListener,
+                                           double prevPos, double totalDistance) {
+            Double signalStop = super.edgeTraversedFrom(graph, forward, edgePointListener, turnListener,
+                    prevPos, totalDistance);
+            if (signalStop != null) return signalStop;
+            if (blockedByTrain || edge == null) return null;
+            Double obstacle = findObstacle(graph, forward, prevPos);
+            if (obstacle != null) blockedByTrain = true;
+            return obstacle;
+        }
+
+        /**
+         * Checks the portion of the current edge traversed by this step for other trains.
+         * Returns the edge coordinate where the travel must stop, or null when nothing blocks it.
+         */
+        private Double findObstacle(TrackGraph graph, boolean forward, double prevPos) {
+            double length = edge.getLength();
+            if (!(length > 0)) return null;
+            double from = forward ? prevPos : position;
+            double to = forward ? position : prevPos;
+            double lo = Math.max(0.0, Math.min(from, to));
+            double hi = Math.min(length, Math.max(from, to));
+            if (hi < lo) return null;
+
+            TrackEdge reverse = reverseEdge(graph);
+            double margin = presence.margin();
+            if (forward) {
+                double nearest = Double.POSITIVE_INFINITY;
+                nearest = collect(nearest, presence.onEdge(edge), from, true, 0.0);
+                nearest = collect(nearest, presence.onEdge(reverse), from, true, length);
+                if (nearest == Double.POSITIVE_INFINITY) return null;
+                double guard = nearest - margin;
+                if (guard > to) return null; // guard point lies beyond this travel step
+                return Math.max(lo, Math.min(hi, guard));
+            }
+            double nearest = Double.NEGATIVE_INFINITY;
+            nearest = collect(nearest, presence.onEdge(edge), to, false, 0.0);
+            nearest = collect(nearest, presence.onEdge(reverse), to, false, length);
+            if (nearest == Double.NEGATIVE_INFINITY) return null;
+            double guard = nearest + margin;
+            if (guard < from) return null; // guard point lies beyond this travel step
+            return Math.max(lo, Math.min(hi, guard));
+        }
+
+        private TrackEdge reverseEdge(TrackGraph graph) {
+            if (graph == null || node1 == null || node2 == null) return null;
+            Map<TrackNode, TrackEdge> from = graph.getConnectionsFrom(node2);
+            if (from == null) return null;
+            TrackEdge reverse = from.get(node1);
+            return reverse == edge ? null : reverse;
+        }
+
+        /**
+         * Folds one edge's stored point coordinates into the nearest obstacle coordinate.
+         * A non-zero {@code mirror} means the points live on the reverse edge and are mirrored
+         * into this edge's coordinate system as {@code mirror - p}.
+         */
+        private static double collect(double best, List<Double> coords, double limit, boolean forward,
+                                      double mirror) {
+            if (coords == null) return best;
+            for (double raw : coords) {
+                double c = mirror > 0 ? mirror - raw : raw;
+                if (forward) {
+                    if (c < limit || c >= best) continue;
+                    best = c;
+                } else {
+                    if (c > limit || c <= best) continue;
+                    best = c;
+                }
+            }
+            return best;
+        }
+    }
+}

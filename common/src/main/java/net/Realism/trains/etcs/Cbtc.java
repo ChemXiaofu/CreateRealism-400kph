@@ -105,11 +105,12 @@ public final class Cbtc {
      * @param destination     route destination station name, empty when none
      * @param nextStation     next station along the route, empty when unknown
      * @param dayTimeTicks    world day time in ticks (for 23区 clock)
+     * @param overlayOpen     true while a menu overlay covers the screen (hides messages)
      * @param atoEnabled      whether CBTC ATO automatic train operation is engaged
      */
     public static void render(GuiGraphics graphics, int xPos, int yPos, double actualSpeedKmh,
                               double limitKmh, double targetDistanceM, String destination,
-                              String nextStation, long dayTimeTicks, boolean routeSettingsOpen,
+                              String nextStation, long dayTimeTicks, boolean overlayOpen,
                               boolean atoEnabled) {
         Font font = net.minecraft.client.Minecraft.getInstance().font;
         double limit = clampLimit(limitKmh);
@@ -118,11 +119,12 @@ public final class Cbtc {
 
         renderOverspeedBlock(graphics, xPos, yPos, speed, limit, recommended);
         renderTargetSpeedAndDistance(graphics, font, xPos, yPos, limit, targetDistanceM);
-        renderDial(graphics, font, xPos, yPos, speed, limit, recommended);
+        // In AM mode the recommended speed marker is not displayed (标准 A.2.3).
+        renderDial(graphics, font, xPos, yPos, speed, limit, recommended, !atoEnabled);
         renderStationNames(graphics, font, xPos, yPos, destination, nextStation);
         renderModeLabels(graphics, font, xPos, yPos, atoEnabled);
         renderBottomBar(graphics, font, xPos, yPos, dayTimeTicks, atoEnabled);
-        if (!routeSettingsOpen) {
+        if (!overlayOpen) {
             renderMessageWindow(graphics, font, xPos, yPos);
         }
     }
@@ -192,9 +194,9 @@ public final class Cbtc {
         return COL_RED;
     }
 
-    /** 3区: 0-160 dial with red limit arc, yellow recommended / red limit triangles, needle and digital speed. */
+    /** 3区: 0-160 dial with red limit arc, optional yellow recommended / red limit triangles, needle and digital speed. */
     private static void renderDial(GuiGraphics graphics, Font font, int xPos, int yPos,
-                                   double speed, double limit, double recommended) {
+                                   double speed, double limit, double recommended, boolean showRecommended) {
         int cx = xPos + DIAL_CX;
         int cy = yPos + DIAL_CY;
 
@@ -207,8 +209,11 @@ public final class Cbtc {
         }
 
         // Limit marker (red) and recommended marker (yellow). Recommended is drawn first so the
-        // limit stays on top if both fall close together.
-        drawMarker(graphics, xPos, yPos, recommended, COL_YELLOW);
+        // limit stays on top if both fall close together. Automatic (AM) driving hides the
+        // recommended marker.
+        if (showRecommended) {
+            drawMarker(graphics, xPos, yPos, recommended, COL_YELLOW);
+        }
         drawMarker(graphics, xPos, yPos, limit, COL_RED);
 
         // Needle: local up direction rotated clockwise by (speed - 80) * 1.5 degrees.
@@ -262,6 +267,116 @@ public final class Cbtc {
         if (nextStation != null && !nextStation.isBlank()) {
             drawFitted(graphics, font, nextStation, xPos + 268, yPos + 25, 142, 1.15f, COL_DEEP_BLUE);
         }
+    }
+
+    // 12区 CBTC settings menu (opened by the MENU key). It is CBTC's own menu, independent of
+    // the ETCS route / train / STM settings pages, and configures the CBTC-specific options
+    // such as the block system (moving vs quasi-moving block) and the safety margin.
+    public static final int MENU_PANEL_X = 148;
+    public static final int MENU_PANEL_Y = 92;
+    public static final int MENU_PANEL_W = 240;
+    public static final int MENU_PANEL_H = 152;
+    public static final int MENU_ROWS_Y = MENU_PANEL_Y + 34;
+    public static final int MENU_ROW_H = 26;
+    public static final int MENU_ROW_COUNT = 3;
+
+    /** Row index under a click inside the CBTC menu panel, or -1 outside any row. */
+    public static int menuRowAt(double dmiX, double dmiY) {
+        if (dmiX < MENU_PANEL_X || dmiX >= MENU_PANEL_X + MENU_PANEL_W
+                || dmiY < MENU_PANEL_Y || dmiY >= MENU_PANEL_Y + MENU_PANEL_H) {
+            return -1;
+        }
+        int row = (int) Math.floor((dmiY - (MENU_ROWS_Y - 4)) / MENU_ROW_H);
+        return row >= 0 && row < MENU_ROW_COUNT ? row : -1;
+    }
+
+    /** Whether the point lies inside the menu panel (used to swallow panel clicks). */
+    public static boolean menuPanelHit(double dmiX, double dmiY) {
+        return dmiX >= MENU_PANEL_X && dmiX < MENU_PANEL_X + MENU_PANEL_W
+                && dmiY >= MENU_PANEL_Y && dmiY < MENU_PANEL_Y + MENU_PANEL_H;
+    }
+
+    /**
+     * Draws the CBTC settings menu: block system toggle, safety margin (automatic = one
+     * carriage length, or a manually edited value), and Back.
+     *
+     * @param effectiveMarginM margin currently in force (metres)
+     * @param marginAuto       true when the margin follows the measured carriage length
+     * @param autoMarginM      measured carriage length (metres, fallback when unreadable)
+     * @param editingMargin    true while the margin row is being edited
+     * @param draftMarginM     value being edited; 0 means automatic
+     */
+    public static void renderMenu(GuiGraphics graphics, Font font, int xPos, int yPos,
+                                  boolean movingBlock, double effectiveMarginM, boolean marginAuto,
+                                  double autoMarginM, int selectedIndex, boolean editingMargin,
+                                  double draftMarginM) {
+        int x0 = xPos + MENU_PANEL_X;
+        int y0 = yPos + MENU_PANEL_Y;
+        int w = MENU_PANEL_W;
+        int h = MENU_PANEL_H;
+        final int amber = 0xFFFFB300;
+
+        graphics.fill(x0, y0, x0 + w, y0 + h, 0xF008101C);
+        graphics.fill(x0, y0, x0 + w, y0 + 1, 0xFF2B3648);
+        graphics.fill(x0, y0 + h - 1, x0 + w, y0 + h, 0xFF2B3648);
+        graphics.fill(x0, y0, x0 + 1, y0 + h, 0xFF2B3648);
+        graphics.fill(x0 + w - 1, y0, x0 + w, y0 + h, 0xFF2B3648);
+
+        String title = Component.translatable("realism.gui.etcs.cbtc.menu.title").getString();
+        graphics.drawString(font, title, x0 + 8, y0 + 7, COL_DEEP_BLUE, false);
+        graphics.fill(x0 + 6, y0 + 20, x0 + w - 6, y0 + 21, 0xFF2B3648);
+
+        int rowY = y0 + (MENU_ROWS_Y - MENU_PANEL_Y);
+        String blockLabel = Component.translatable("realism.gui.etcs.cbtc.menu.moving_block").getString();
+        String blockValue = Component.translatable(movingBlock ? "realism.etcs.cbtc.block.moving"
+                : "realism.etcs.cbtc.block.quasi").getString();
+        drawMenuRow(graphics, font, x0, w, rowY, blockLabel, blockValue, selectedIndex == 0, false, amber);
+
+        String marginLabel = Component.translatable("realism.gui.etcs.cbtc.menu.margin").getString();
+        double shownMargin = editingMargin ? draftMarginM : effectiveMarginM;
+        boolean shownAuto = editingMargin ? draftMarginM <= 0 : marginAuto;
+        String marginValue = shownAuto
+                ? Component.translatable("realism.etcs.cbtc.margin.auto", formatMeters(autoMarginM)).getString()
+                : Component.translatable("realism.etcs.cbtc.margin.manual", formatMeters(shownMargin)).getString();
+        drawMenuRow(graphics, font, x0, w, rowY + MENU_ROW_H, marginLabel, marginValue, selectedIndex == 1,
+                editingMargin, amber);
+
+        String backLabel = Component.translatable("realism.gui.etcs.cbtc.menu.back").getString();
+        drawMenuRow(graphics, font, x0, w, rowY + 2 * MENU_ROW_H, backLabel, "", selectedIndex == 2, false, amber);
+
+        String hint = Component.translatable(editingMargin ? "realism.etcs.cbtc.menu.hint_edit"
+                : "realism.etcs.cbtc.menu.hint").getString();
+        graphics.drawString(font, hint, x0 + 8, y0 + h - 14, COL_GREY, false);
+    }
+
+    private static void drawMenuRow(GuiGraphics graphics, Font font, int x0, int w, int y,
+                                    String label, String value, boolean selected, boolean editing, int amber) {
+        if (selected) {
+            graphics.fill(x0 + 4, y - 4, x0 + w - 5, y + 10, 0x332597E6);
+            graphics.fill(x0 + 4, y - 4, x0 + 5, y + 10, amber);
+        }
+        String displayValue = editing ? "< " + value + " >" : value;
+        int valueWidth = Math.min(font.width(displayValue), (w - 20) / 2);
+        String fittedLabel = fitText(font, label, w - 20 - valueWidth);
+        graphics.drawString(font, fittedLabel, x0 + 8, y, selected ? 0xFFFFD066 : 0xFFD6D9DF, false);
+        if (!displayValue.isEmpty()) {
+            String fittedValue = fitText(font, displayValue, valueWidth + 10);
+            graphics.drawString(font, fittedValue, x0 + w - 8 - font.width(fittedValue), y,
+                    editing ? amber : (selected ? 0xFFFFD066 : COL_WHITE), false);
+        }
+    }
+
+    private static String fitText(Font font, String text, int maxWidth) {
+        if (font.width(text) <= maxWidth) return text;
+        String trimmed = text;
+        while (trimmed.length() > 1 && font.width(trimmed + "...") > maxWidth) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed + "...";
+    }
+
+    private static String formatMeters(double meters) {
+        return String.format(Locale.ROOT, "%.1f", meters);
     }
 
     /** 5区 highest preset mode, 12区 menu button, 13区 current mode, 14区 control level (CTC). */

@@ -22,6 +22,10 @@ public class TrainSettings {
     public StmMode stmMode = StmMode.OFF;
     /** CBTC ATO (automatic train operation) engaged. */
     public boolean atoEnabled = false;
+    /** CBTC block system: true = moving block (移动闭塞), false = quasi-moving block (准移动闭塞). */
+    public boolean cbtcMovingBlock = true;
+    /** CBTC moving-block safety margin in metres; 0 = automatic (one carriage length). */
+    public double cbtcMarginM = 0.0;
 
     public double customAcceleration = 1.0;
 
@@ -44,6 +48,8 @@ public class TrainSettings {
         copy.as = as;
         copy.stmMode = stmMode;
         copy.atoEnabled = atoEnabled;
+        copy.cbtcMovingBlock = cbtcMovingBlock;
+        copy.cbtcMarginM = cbtcMarginM;
         copy.customAcceleration = customAcceleration;
         copy.customMaxTilt = customMaxTilt;
         copy.customMinSpeed = customMinSpeed;
@@ -98,6 +104,8 @@ public class TrainSettings {
         tag.putString("AccelerationSetting", this.as.toString());
         tag.putString("StmMode", this.stmMode.name());
         tag.putBoolean("AtoEnabled", this.atoEnabled);
+        tag.putBoolean("CbtcMovingBlock", this.cbtcMovingBlock);
+        tag.putDouble("CbtcMarginM", this.cbtcMarginM);
         tag.putDouble("CustomAcceleration", this.customAcceleration);
         tag.putFloat("CustomMaxTilt", this.customMaxTilt);
         tag.putDouble("CustomMinSpeed", this.customMinSpeed);
@@ -112,6 +120,8 @@ public class TrainSettings {
         settings.as = accelerationSetting.valueOf(tag.getString("AccelerationSetting"));
         settings.stmMode = StmMode.fromString(tag.getString("StmMode"));
         settings.atoEnabled = tag.getBoolean("AtoEnabled");
+        settings.cbtcMovingBlock = !tag.contains("CbtcMovingBlock") || tag.getBoolean("CbtcMovingBlock");
+        settings.cbtcMarginM = tag.getDouble("CbtcMarginM");
         settings.customAcceleration = tag.getDouble("CustomAcceleration");
         settings.customMaxTilt = tag.getFloat("CustomMaxTilt");
         settings.customMinSpeed = tag.getDouble("CustomMinSpeed");
