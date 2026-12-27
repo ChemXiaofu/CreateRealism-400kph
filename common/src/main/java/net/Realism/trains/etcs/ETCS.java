@@ -546,8 +546,8 @@ public class ETCS {
         Lzb.Target target = Lzb.target(currentMax, deadReckoned(distanceToSignal), cachedSpeedLimits);
 
         // G lamp: blinking = decelerate immediately (also raises the warning tone), steady =
-        // deceleration coming up, off = not drawn.
-        Lzb.GState gLamp = Lzb.gLamp(actualSpeed, allowed, target);
+        // deceleration coming up / in progress, off = not drawn.
+        Lzb.GState gLamp = Lzb.gLamp(actualSpeed, allowed, target, cachedCurveIsDropping);
         if (gLamp == Lzb.GState.FLASHING) {
             startWarningLoop();
         } else {

@@ -44,8 +44,13 @@ public final class Lzb {
      * MAX_DISTANCE_M; targets further away (or none) are shown as MAX_DISTANCE_M.
      */
     public static final double MAX_DISTANCE_M = 12800.0;
-    /** Speed above Vsoll that triggers the blinking G lamp and the warning tone (km/h). */
-    public static final double WARNING_MARGIN_KMH = 5.0;
+    /**
+     * G lamp thresholds against the permitted speed (Vsoll): steady when the train is within
+     * 30 km/h of Vsoll while a braking point is ahead or Vsoll is running down; flashing when
+     * it is within 10 km/h of Vsoll or already above it while decelerating.
+     */
+    public static final double G_STEADY_GAP_KMH = 30.0;
+    public static final double G_FLASH_GAP_KMH = 10.0;
     /** Half period of the blinking G lamp (ms), same cadence as the TVM flashing indication. */
     private static final long G_FLASH_HALF_PERIOD_MS = 450;
 
@@ -217,18 +222,28 @@ public final class Lzb {
     /**
      * G lamp state for the current situation.
      * <ul>
-     *   <li>{@link GState#FLASHING}: actual speed is more than {@link #WARNING_MARGIN_KMH}
-     *       above the allowed speed - decelerate immediately;</li>
-     *   <li>{@link GState#STEADY}: not yet in the flashing range, but deceleration is coming
-     *       up - either the actual speed is already above the allowed speed (within the
-     *       margin), or the train is faster than the next target speed (a slower change point
-     *       is ahead, or the line limit has just dropped);</li>
+     *   <li><b>Decelerating</b> ({@code curveDropping} or actual speed above Vsoll): the
+     *       permitted speed is running down on the braking curve or has already been
+     *       exceeded.</li>
+     *   <li><b>Preparing to decelerate</b>: a slower target speed is ahead
+     *       ({@code target.speedKmh() < actualKmh}).</li>
+     *   <li>{@link GState#FLASHING}: decelerating and (Vsoll - actual &lt;
+     *       {@link #G_FLASH_GAP_KMH} or actual above Vsoll) - decelerate immediately.</li>
+     *   <li>{@link GState#STEADY}: preparing or decelerating and (Vsoll - actual &lt;
+     *       {@link #G_STEADY_GAP_KMH}) - deceleration is coming up / in progress.</li>
      *   <li>{@link GState#OFF}: nothing to warn about, the lamp stays dark (not drawn).</li>
      * </ul>
+     *
+     * @param curveDropping {@code true} while the permitted speed (Vsoll) is falling on the
+     *                      braking curve for an upcoming target
      */
-    public static GState gLamp(double actualKmh, double allowedKmh, Target target) {
-        if (actualKmh > allowedKmh + WARNING_MARGIN_KMH) return GState.FLASHING;
-        if (actualKmh > allowedKmh || actualKmh > target.speedKmh()) return GState.STEADY;
+    public static GState gLamp(double actualKmh, double allowedKmh, Target target, boolean curveDropping) {
+        double gap = allowedKmh - actualKmh;
+        boolean overspeed = actualKmh > allowedKmh;
+        boolean decelerating = curveDropping || overspeed;
+        if (decelerating && (gap < G_FLASH_GAP_KMH || overspeed)) return GState.FLASHING;
+        boolean preparing = target.speedKmh() < actualKmh;
+        if ((preparing || decelerating) && gap < G_STEADY_GAP_KMH) return GState.STEADY;
         return GState.OFF;
     }
 
