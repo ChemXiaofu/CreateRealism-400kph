@@ -297,12 +297,12 @@ public final class Cbtc {
     }
 
     /**
-     * Draws the CBTC settings menu: block system toggle, safety margin (automatic = one
-     * carriage length, or a manually edited value), and Back.
+     * Draws the CBTC settings menu: block system toggle, safety margin (automatic = 1.5
+     * carriage lengths, or a manually edited value that can only be larger), and Back.
      *
      * @param effectiveMarginM margin currently in force (metres)
-     * @param marginAuto       true when the margin follows the measured carriage length
-     * @param autoMarginM      measured carriage length (metres, fallback when unreadable)
+     * @param marginAuto       true when the margin follows the automatic minimum
+     * @param autoMarginM      automatic minimum margin in metres (1.5 carriage lengths)
      * @param editingMargin    true while the margin row is being edited
      * @param draftMarginM     value being edited; 0 means automatic
      */

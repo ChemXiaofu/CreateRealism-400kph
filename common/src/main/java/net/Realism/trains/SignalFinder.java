@@ -1,6 +1,7 @@
 package net.Realism.trains;
 
 import com.simibubi.create.Create;
+import com.simibubi.create.content.trains.entity.Carriage;
 import com.simibubi.create.content.trains.entity.Train;
 import com.simibubi.create.content.trains.entity.TravellingPoint;
 import com.simibubi.create.content.trains.graph.TrackEdge;
@@ -158,7 +159,7 @@ public class SignalFinder {
                     boolean crossSignal = signal.types.get(primary) == SignalType.CROSS_SIGNAL;
                     boolean occupied = movingBlock
                             ? isOccupiedForMovingBlock(train, signal, nodes.getSecond(), entering,
-                                    signalEdgeGroup, guidance)
+                                    signalEdgeGroup, guidance, isMovingBackward)
                             : isOccupiedForScan(train, signalEdgeGroup,
                                     signal.isForcedRed(nodes.getSecond()), guidance);
 
@@ -233,31 +234,95 @@ public class SignalFinder {
      * train instead. What remains is everything that is not block separation:
      * <ul>
      *   <li>manually forced-red signals;</li>
+     *   <li>a brass (cross) signal that must keep fixed-block protection: it guards a diamond
+     *       crossing (its signal group intersects another group on the track graph), or it
+     *       guards a single-line / crossover section in which another train is stopped
+     *       (direction unknown) or running the opposite way;</li>
      *   <li>a reservation held by another train on this or a conflicting (intersecting) block,
-     *       which keeps junction route locking intact;</li>
-     *   <li>cross-signal (diamond crossing) protection actually occupied by another train.</li>
+     *       which keeps junction route locking intact.</li>
      * </ul>
      */
     private static boolean isOccupiedForMovingBlock(Train train, SignalBoundary signal, TrackNode approachNode,
                                                     UUID groupId, SignalEdgeGroup group,
-                                                    RouteGuidance guidance) {
+                                                    RouteGuidance guidance, boolean movingBackward) {
         if (group == null || groupId == null) return false;
-        if (signal.isForcedRed(approachNode)) return true;
+        boolean forcedRed = signal.isForcedRed(approachNode);
+        if (forcedRed) return true;
+        boolean primary = groupId.equals(signal.groups.getFirst());
+        if (signal.types.get(primary) == SignalType.CROSS_SIGNAL
+                && crossSignalRequiresFixedBlock(train, group, movingBackward)) {
+            // Fall back to the fixed-block occupancy test, which also honours the chained
+            // signals behind a brass signal and blocks occupied by other trains.
+            return isOccupiedForScan(train, group, forcedRed, guidance);
+        }
         boolean ownGroupReservation = guidance != null && guidance.reservedGroups.contains(groupId);
         if (group.reserved != null && !ownGroupReservation) return true;
         for (SignalEdgeGroup intersecting : group.intersectingResolved) {
             boolean ownReservation = guidance != null && guidance.reservedGroups.contains(intersecting.id);
             if (!ownReservation && intersecting.reserved != null) return true;
         }
-        boolean primary = groupId.equals(signal.groups.getFirst());
-        if (signal.types.get(primary) == SignalType.CROSS_SIGNAL && group.isOccupiedUnless(train)) {
-            for (SignalEdgeGroup intersecting : group.intersectingResolved) {
-                for (Train other : intersecting.trains) {
-                    if (other != train) return true;
-                }
-            }
+        return false;
+    }
+
+    /**
+     * Whether a brass (cross) signal has to be treated as fixed-block boundary instead of
+     * granting moving-block separation:
+     * <ul>
+     *   <li><b>Diamond crossing (轨道平交)</b> - the guarded signal group is linked to another
+     *       group through a track intersection ({@code intersecting} / {@code intersectingResolved}).
+     *       A crossing train may come from a direction the moving-block headway does not track,
+     *       so fixed block always applies here.</li>
+     *   <li><b>Single crossover / single line (单渡线、单线)</b> - no group intersection, so the
+     *       brass signal protects a plain junction or single-track section. If another train in
+     *       the guarded block is stopped (direction unknown) or moving the opposite way, fixed
+     *       block applies; only when every other train there is clearly moving the same way as
+     *       this train does moving block take over and trail it.</li>
+     * </ul>
+     */
+    private static boolean crossSignalRequiresFixedBlock(Train train, SignalEdgeGroup group,
+                                                          boolean movingBackward) {
+        if (group == null) return false;
+        if (group.intersecting != null && !group.intersecting.isEmpty()) return true;
+        for (SignalEdgeGroup other : group.intersectingResolved) {
+            if (other != null && other != group) return true;
+        }
+        for (Train other : group.trains) {
+            if (other == null || other == train) continue;
+            if (!isMovingSameDirection(train, other, movingBackward)) return true;
         }
         return false;
+    }
+
+    /**
+     * True when the other train is clearly moving along the same direction as this train's scan.
+     * A stopped train (direction unknown) or one heading the other way returns false.
+     */
+    private static boolean isMovingSameDirection(Train self, Train other, boolean movingBackward) {
+        if (other.speed == 0.0 || Math.abs(other.speed) < 0.01) return false;
+        Vec3 selfHeading = trainHeading(self, movingBackward);
+        Vec3 otherHeading = trainHeading(other, other.speed < 0);
+        if (selfHeading == null || otherHeading == null) return false;
+        return selfHeading.dot(otherHeading) > 0.0;
+    }
+
+    /** Unit direction vector of the train's orientation, optionally reversed for backward travel. */
+    private static Vec3 trainHeading(Train train, boolean reversed) {
+        try {
+            if (train == null || train.carriages == null || train.carriages.isEmpty()
+                    || train.graph == null) {
+                return null;
+            }
+            Carriage first = train.carriages.get(0);
+            TravellingPoint lead = first.getLeadingPoint();
+            TravellingPoint trail = first.getTrailingPoint();
+            if (lead == null || trail == null) return null;
+            Vec3 heading = lead.getPosition(train.graph).subtract(trail.getPosition(train.graph));
+            if (heading.lengthSqr() < 1e-6) return null;
+            heading = heading.normalize();
+            return reversed ? heading.scale(-1.0) : heading;
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /**

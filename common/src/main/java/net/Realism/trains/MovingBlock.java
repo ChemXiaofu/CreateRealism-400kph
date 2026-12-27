@@ -22,26 +22,43 @@ import java.util.Map;
  * that path. The caller then uses the travelled distance as the stop target, so the braking
  * curve closes to zero at the guard point instead of at a fixed block boundary.
  * <p>
- * The margin defaults to one carriage length of the driving train (measured from its leading
- * and trailing points). If that cannot be measured, or if the driver overrides it from the CBTC
- * settings menu, the manually configured {@link TrainSettings#cbtcMarginM} is used instead.
+ * The margin is at least 1.5 carriage lengths of the driving train (measured from its leading
+ * and trailing points). If that cannot be measured, the fixed fallback carriage length is used.
+ * A manual value configured in the CBTC settings menu can only raise the margin, never lower
+ * it below the 1.5-carriage minimum.
  */
 public final class MovingBlock {
     private MovingBlock() {}
 
     /** Fallback guard distance (a typical carriage length) when nothing can be measured. */
     public static final double FALLBACK_MARGIN_M = 25.0;
+    /** Automatic safety margin, in carriage lengths. Also the hard lower bound for manual values. */
+    public static final double MIN_MARGIN_FACTOR = 1.5;
     /** Manual margin limits, in metres. Zero means "automatic". */
     public static final double MAX_MARGIN_M = 200.0;
 
     /**
-     * Safety margin for the given train in metres: the manually configured value when set,
-     * otherwise one carriage length.
+     * Automatic safety margin in metres: {@link #MIN_MARGIN_FACTOR} carriage lengths on top of
+     * the measured carriage length (or the fallback length when unreadable).
+     */
+    public static double autoMargin(Train train) {
+        return Math.min(MAX_MARGIN_M, carriageLength(train) * MIN_MARGIN_FACTOR);
+    }
+
+    /** Hard minimum margin (metres) that neither automatic nor manual values may go below. */
+    public static double minimumMargin(Train train) {
+        return autoMargin(train);
+    }
+
+    /**
+     * Effective safety margin for the given train in metres: at least 1.5 carriage lengths;
+     * a manually configured value only applies when it is larger than that minimum.
      */
     public static double marginFor(Train train) {
+        double minimum = autoMargin(train);
         TrainSettings settings = train instanceof ITrainInterface rtrain ? rtrain.realism$getSettings() : null;
-        if (settings != null && settings.cbtcMarginM > 0) return settings.cbtcMarginM;
-        return carriageLength(train);
+        double configured = settings != null && settings.cbtcMarginM > 0 ? settings.cbtcMarginM : minimum;
+        return Math.max(minimum, Math.min(MAX_MARGIN_M, configured));
     }
 
     /**

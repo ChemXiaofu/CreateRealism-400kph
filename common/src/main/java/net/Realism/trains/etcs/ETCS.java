@@ -53,6 +53,17 @@ public class ETCS {
     // Last update timestamp to handle client/server synchronization
     private long lastUpdateTime = 0;
 
+    // CBTC needle: server-synced actual speed (km/h) extrapolated between packets and smoothed
+    // per frame, so the needle follows ATO acceleration smoothly instead of stepping on the
+    // slower client-side train speed updates.
+    private double syncedSpeedKmh = -1;
+    private double previousSyncedSpeedKmh = -1;
+    private long syncedSpeedTimeMs = 0;
+    private long previousSyncedSpeedTimeMs = 0;
+    private double renderedSpeedKmh = 0;
+    private long lastSpeedRenderMs = 0;
+    private static final double SPEED_SMOOTH_TIME_S = 0.06;
+
     private boolean needsSync = false;
     private long lastSyncTime = 0;
     private static final int SYNC_INTERVAL_MS = 200; // Sync every 200ms
@@ -493,7 +504,7 @@ public class ETCS {
      * braking-curve data clamps to the 160 km/h CBTC ceiling.
      */
     private void renderCbtcMode(GuiGraphics graphics, int xPos, int yPos) {
-        double actualSpeed = Math.abs(train.speed * 20.0 * 3.6);
+        double actualSpeed = cbtcDisplaySpeedKmh();
         double limit = Cbtc.clampLimit(speedLimit);
         double recommended = Cbtc.recommendedSpeed(limit);
 
@@ -519,13 +530,45 @@ public class ETCS {
                 isCbtcAtoEnabled());
     }
 
+    /**
+     * CBTC dial speed in km/h. The server-synced actual speed is extrapolated between packets
+     * (Create only pushes the client-side train speed every few ticks) and then smoothed each
+     * frame, so under ATO the needle moves with the real acceleration instead of lagging or
+     * stepping behind the slower client-side speed updates.
+     */
+    private double cbtcDisplaySpeedKmh() {
+        long now = System.currentTimeMillis();
+        double target;
+        if (syncedSpeedKmh >= 0 && syncedSpeedTimeMs > 0) {
+            double ageS = Math.max(0.0, Math.min(0.35, (now - syncedSpeedTimeMs) / 1000.0));
+            double accelKmhPerS = 0.0;
+            if (previousSyncedSpeedKmh >= 0 && syncedSpeedTimeMs > previousSyncedSpeedTimeMs) {
+                double intervalS = (syncedSpeedTimeMs - previousSyncedSpeedTimeMs) / 1000.0;
+                if (intervalS > 0.0 && intervalS < 2.0) {
+                    accelKmhPerS = (syncedSpeedKmh - previousSyncedSpeedKmh) / intervalS;
+                    accelKmhPerS = Math.max(-160.0, Math.min(160.0, accelKmhPerS));
+                }
+            }
+            target = syncedSpeedKmh + accelKmhPerS * ageS;
+        } else {
+            target = train == null ? 0.0 : Math.abs(train.speed * 20.0 * 3.6);
+        }
+        target = Math.max(0.0, Math.min(Cbtc.MAX_SPEED_KMH, target));
+        double dt = lastSpeedRenderMs == 0 ? 0.016
+                : Math.max(0.0, Math.min(0.25, (now - lastSpeedRenderMs) / 1000.0));
+        lastSpeedRenderMs = now;
+        double alpha = 1.0 - Math.exp(-dt / SPEED_SMOOTH_TIME_S);
+        renderedSpeedKmh += (target - renderedSpeedKmh) * alpha;
+        return renderedSpeedKmh;
+    }
+
     /** CBTC's own settings menu overlay; independent from the ETCS settings pages. */
     private void renderCbtcMenu(GuiGraphics graphics, int xPos, int yPos) {
         TrainSettings settings = currentTrainSettings();
         boolean movingBlock = settings == null || settings.cbtcMovingBlock;
         boolean marginAuto = settings == null || settings.cbtcMarginM <= 0;
         double effectiveMargin = MovingBlock.marginFor(train);
-        double autoMargin = MovingBlock.carriageLength(train);
+        double autoMargin = MovingBlock.autoMargin(train);
         Cbtc.renderMenu(graphics, Minecraft.getInstance().font, xPos, yPos, movingBlock,
                 effectiveMargin, marginAuto, autoMargin, cbtcMenuIndex,
                 cbtcMarginEditing, cbtcMarginDraft);
@@ -1364,7 +1407,8 @@ public class ETCS {
     public void cbtcMenuMove(int delta) {
         if (!cbtcMenuOpen) return;
         if (cbtcMarginEditing) {
-            cbtcMarginDraft = clamp(cbtcMarginDraft + delta, 0, MovingBlock.MAX_MARGIN_M);
+            double minimum = MovingBlock.minimumMargin(train);
+            cbtcMarginDraft = clamp(cbtcMarginDraft + delta, minimum, MovingBlock.MAX_MARGIN_M);
             cbtcMarginTouched = true;
             return;
         }
@@ -1390,8 +1434,8 @@ public class ETCS {
                 TrainSettings current = currentTrainSettings();
                 cbtcMarginEditFromAuto = current == null || current.cbtcMarginM <= 0;
                 cbtcMarginDraft = cbtcMarginEditFromAuto
-                        ? Math.round(MovingBlock.carriageLength(train))
-                        : Math.round(current.cbtcMarginM);
+                        ? Math.round(MovingBlock.autoMargin(train))
+                        : Math.max(Math.round(current.cbtcMarginM), Math.round(MovingBlock.minimumMargin(train)));
                 cbtcMarginTouched = false;
                 cbtcMarginEditing = true;
             }
@@ -1399,16 +1443,17 @@ public class ETCS {
         }
     }
 
-    /** Commits a margin edit: zero means automatic (one carriage length). */
+    /** Commits a margin edit: zero means automatic (1.5 carriage lengths), never below that minimum. */
     private void commitCbtcMarginEdit() {
         if (!cbtcMarginEditing) return;
         cbtcMarginEditing = false;
         TrainSettings current = currentTrainSettings();
         if (current == null) return;
         TrainSettings updated = current.copy();
+        double minimum = MovingBlock.minimumMargin(train);
         updated.cbtcMarginM = (cbtcMarginEditFromAuto && !cbtcMarginTouched)
                 ? 0.0
-                : clamp(cbtcMarginDraft, 0, MovingBlock.MAX_MARGIN_M);
+                : clamp(cbtcMarginDraft, minimum, MovingBlock.MAX_MARGIN_M);
         saveTrainSettings(updated);
     }
 
@@ -2263,7 +2308,8 @@ public class ETCS {
                 cachedTurnDistance,
                 cachedTurn2Dir.toByte(),
                 cachedTurn2Distance,
-                cachedNextStation
+                cachedNextStation,
+                Math.abs(train.speed * 20.0 * 3.6)
         );
 
         // Send to all players
@@ -2277,11 +2323,19 @@ public class ETCS {
                                   boolean curveIsDropping, List<SpeedLimit> speedLimits, int zoom,
                                   boolean newRouteSound, double distanceToBrakingPoint, boolean toUpdate,
                                   double distToDestination, boolean destBehind, byte turnDir, double turnDistance,
-                                  byte turn2Dir, double turn2Distance, String nextStationName) {
+                                  byte turn2Dir, double turn2Distance, String nextStationName, double actualSpeedKmh) {
         this.distanceToSignal = distanceToSignal;
         this.speedLimit = speedLimit;
         this.needleRotationDegrees = needleRotation;
         this.backward = backward;
+        // Keep the previous speed sample so the client can estimate the acceleration for
+        // extrapolating the CBTC needle between sync packets.
+        if (this.syncedSpeedTimeMs > 0 && this.syncedSpeedKmh >= 0) {
+            this.previousSyncedSpeedKmh = this.syncedSpeedKmh;
+            this.previousSyncedSpeedTimeMs = this.syncedSpeedTimeMs;
+        }
+        this.syncedSpeedKmh = Math.max(0.0, actualSpeedKmh);
+        this.syncedSpeedTimeMs = System.currentTimeMillis();
 
         // Update speed limits from network
         this.cachedSpeedLimits = new ArrayList<>(speedLimits);
