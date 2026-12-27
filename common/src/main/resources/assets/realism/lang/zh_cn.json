@@ -83,19 +83,17 @@
   "key.realism.etcs_screen": "开启ETCS显示",
   "key.categories.realism": "Create: Realism",
 
-  "realism.etcs.stm_settings.title": "STM 列车控制系统",
+  "realism.etcs.stm_settings.title": "特定传输模块",
   "realism.etcs.stm_settings.hint": "ENTER 选择   MAIN 返回",
-  "realism.etcs.stm_settings.active": "当前",
+  "realism.etcs.stm_settings.active": "当前启用",
   "realism.etcs.stm_settings.unavailable": "未实现",
-  "realism.etcs.stm_settings.note": "OFF 为默认 ETCS；STM 模式隐藏限速弧与计划区；CBTC 使用独立 DMI。",
-  "realism.etcs.stm.mode.off": "OFF（默认 ETCS）",
+  "realism.etcs.stm.mode.off": "OFF(ETCS L2)",
   "realism.etcs.stm.mode.stm_pzb_lzb": "STM PZB/LZB",
-  "realism.etcs.stm.mode.stm_france": "STM France（TVM430）",
+  "realism.etcs.stm.mode.stm_france": "STM France (TVM430)",
   "realism.etcs.stm.mode.cbtc": "CBTC",
   "realism.etcs.msg.stm_mode": "控制系统：%s",
-  "realism.etcs.msg.stm_unavailable": "CBTC 暂未实现",
   "realism.gui.etcs.key.stm": "STM 系统切换",
   "realism.gui.etcs.cbtc.menu": "菜单",
-  "realism.gui.etcs.cbtc.destination": "终点站:",
-  "realism.gui.etcs.cbtc.next_station": "下一站:"
+  "realism.gui.etcs.cbtc.destination": "终点站：",
+  "realism.gui.etcs.cbtc.next_station": "下一站："
 }

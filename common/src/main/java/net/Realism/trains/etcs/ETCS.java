@@ -1222,11 +1222,7 @@ public class ETCS {
      * settings so it persists and syncs like tilt and acceleration settings.
      */
     private void applyStmMode(StmMode mode) {
-        if (!mode.isSelectable()) {
-            ETCSMessages.push("stm", ETCSMessages.Severity.ADVISORY,
-                    Component.translatable("realism.etcs.msg.stm_unavailable").getString(), 3000);
-            return;
-        }
+        if (!mode.isSelectable()) return;
         if (activeStmMode() != mode) {
             TrainSettings updated = currentTrainSettings().copy();
             updated.stmMode = mode;
@@ -1495,9 +1491,6 @@ public class ETCS {
             drawTrainSettingsRow(graphics, font, x0, w, rowY + i * STM_MENU_ROW_H,
                     label, status, i == routeSettingsIndex, false, amber);
         }
-        String note = Component.translatable("realism.etcs.stm_settings.note").getString();
-        graphics.drawString(font, fitText(font, note, w - 14),
-                x0 + 7, rowY + modes.length * STM_MENU_ROW_H + 12, 0xFF6E7787, false);
     }
 
     private void renderTrainSettings(GuiGraphics graphics, Font font, int x0, int y0, int w,
