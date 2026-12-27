@@ -65,6 +65,9 @@ public final class Cbtc {
     public static final int BTN_DOWN_X = 408;
     public static final int BTN_OK_X = 444;
     public static final int BTN_NAV_W = 34;
+    /** ATO (automatic train operation) toggle, right of the OK key. */
+    public static final int BTN_ATO_X = 480;
+    public static final int BTN_ATO_W = 48;
 
     // Information prompt area (same role as the ETCS message window), bottom-right above the
     // bottom menu bar, at the position of the yellow box in 附件A 图2.
@@ -102,10 +105,12 @@ public final class Cbtc {
      * @param destination     route destination station name, empty when none
      * @param nextStation     next station along the route, empty when unknown
      * @param dayTimeTicks    world day time in ticks (for 23区 clock)
+     * @param atoEnabled      whether CBTC ATO automatic train operation is engaged
      */
     public static void render(GuiGraphics graphics, int xPos, int yPos, double actualSpeedKmh,
                               double limitKmh, double targetDistanceM, String destination,
-                              String nextStation, long dayTimeTicks, boolean routeSettingsOpen) {
+                              String nextStation, long dayTimeTicks, boolean routeSettingsOpen,
+                              boolean atoEnabled) {
         Font font = net.minecraft.client.Minecraft.getInstance().font;
         double limit = clampLimit(limitKmh);
         double recommended = recommendedSpeed(limit);
@@ -116,7 +121,7 @@ public final class Cbtc {
         renderDial(graphics, font, xPos, yPos, speed, limit, recommended);
         renderStationNames(graphics, font, xPos, yPos, destination, nextStation);
         renderModeLabels(graphics, font, xPos, yPos);
-        renderBottomBar(graphics, font, xPos, yPos, dayTimeTicks);
+        renderBottomBar(graphics, font, xPos, yPos, dayTimeTicks, atoEnabled);
         if (!routeSettingsOpen) {
             renderMessageWindow(graphics, font, xPos, yPos);
         }
@@ -304,9 +309,9 @@ public final class Cbtc {
         }
     }
 
-    /** Bottom bar: 23区 clock plus the re-implemented soft-key row. */
+    /** Bottom bar: 23区 clock plus the re-implemented soft-key row (including ATO). */
     private static void renderBottomBar(GuiGraphics graphics, Font font, int xPos, int yPos,
-                                        long dayTimeTicks) {
+                                        long dayTimeTicks, boolean atoEnabled) {
         // Time box (23区).
         drawButton(graphics, xPos + TIME_X, yPos + BTN_Y, TIME_W, BTN_H);
         drawCentered(graphics, font, formatGameTime(dayTimeTicks), xPos + TIME_X + TIME_W / 2f,
@@ -328,6 +333,15 @@ public final class Cbtc {
                 xPos + BTN_DOWN_X + BTN_NAV_W / 2 + 6, yPos + BTN_Y + 12, COL_WHITE);
 
         drawLabelButton(graphics, font, xPos, yPos, BTN_OK_X, BTN_NAV_W, "OK", COL_WHITE);
+
+        // ATO toggle: green label while automatic train operation is engaged.
+        drawButton(graphics, xPos + BTN_ATO_X, yPos + BTN_Y, BTN_ATO_W, BTN_H);
+        if (atoEnabled) {
+            graphics.fill(xPos + BTN_ATO_X + 2, yPos + BTN_Y + 2,
+                    xPos + BTN_ATO_X + BTN_ATO_W - 2, yPos + BTN_Y + BTN_H - 2, 0xFF0F3A1A);
+        }
+        drawCentered(graphics, font, "ATO", xPos + BTN_ATO_X + BTN_ATO_W / 2f,
+                yPos + BTN_Y + BTN_H / 2f, 0.95f, atoEnabled ? COL_GREEN : COL_GREY);
     }
 
     private static void drawLabelButton(GuiGraphics graphics, Font font, int xPos, int yPos,

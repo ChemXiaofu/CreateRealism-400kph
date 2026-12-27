@@ -258,6 +258,7 @@ public class ETCS {
             cachedCurveIsDropping = false;}
         }
         cachedAllowedSpeed = speedLimit;
+        applyCbtcAto(activeMode);
 
         // Needle rotation is computed client-side at render time, from the viewer's
         // own km/h-vs-mph setting - computing it here would read the client config
@@ -405,6 +406,13 @@ public class ETCS {
                 49, 112,   // width and height to render
                 49, 112);
         posestack.popPose();
+        // Show the current speed at the needle hub, like the CBTC dial.
+        double hubSpeedKmh = Math.abs(train.speed * 20.0 * 3.6);
+        if (useMph) {
+            hubSpeedKmh *= 0.621371192;
+        }
+        ETCStools.renderSpeedReadout(graphics, Minecraft.getInstance().font,
+                xPos + 145 + dialShift, yPos + 125, hubSpeedKmh);
         //Render the speedometer label (not in LZB mode: the ICE 4 MFD has no kph/mph plate)
         if (!stmMode.isPzbLzb()) {
             posestack.pushPose();
@@ -493,7 +501,7 @@ public class ETCS {
         }
         long dayTime = mc.level != null ? mc.level.getDayTime() : 0L;
         Cbtc.render(graphics, xPos, yPos, actualSpeed, limit, deadReckoned(distanceToSignal),
-                destination, cachedNextStation, dayTime, routeSettingsOpen);
+                destination, cachedNextStation, dayTime, routeSettingsOpen, isCbtcAtoEnabled());
     }
 
     /** Native ETCS DMI elements (STM OFF). */
@@ -546,9 +554,13 @@ public class ETCS {
         double currentMax = Lzb.currentMaxKmh(cachedSpeedLimits);
         Lzb.Target target = Lzb.target(currentMax, deadReckoned(distanceToSignal), cachedSpeedLimits);
 
-        // G lamp: blinking = decelerate immediately (also raises the warning tone), steady =
-        // deceleration coming up / in progress, off = not drawn.
-        Lzb.GState gLamp = Lzb.gLamp(actualSpeed, allowed, target, cachedCurveIsDropping);
+        // G lamp: only lit while a deceleration warning is active (ETCS braking curve is
+        // yellow/red - curve running down or approaching the warning braking distance);
+        // with no warning (curve steady, ETCS limit shown white/grey) the lamp stays off even
+        // when running close to the limit. Blinking = decelerate immediately / overspeed,
+        // steady = deceleration coming up or in progress.
+        boolean approachingBrakingZone = deadReckoned(distanceToSignal) <= (cachedWarningBrakingDist * 1.5) + 100;
+        Lzb.GState gLamp = Lzb.gLamp(actualSpeed, allowed, cachedCurveIsDropping, approachingBrakingZone);
         if (gLamp == Lzb.GState.FLASHING) {
             startWarningLoop();
         } else {
@@ -589,10 +601,11 @@ public class ETCS {
     private void renderTvm430(GuiGraphics graphics, int xPos, int yPos) {
         double maxDecel = train.acceleration() * 2f * 400;
         double distance = deadReckoned(distanceToSignal);
-        Tvm430.Indication indication = Tvm430.evaluate(distance, maxDecel);
+        double lineLimit = Tvm430.currentLineLimitKmh(cachedSpeedLimits);
+        Tvm430.Indication indication = Tvm430.evaluate(distance, maxDecel, lineLimit);
 
         double actualSpeed = Math.abs(train.speed * 20.0 * 3.6);
-        double allowedSpeed = Tvm430.allowedSpeedKmh(distance, maxDecel);
+        double allowedSpeed = Math.min(lineLimit, Tvm430.allowedSpeedKmh(distance, maxDecel));
         if (Tvm430.isOverspeed(actualSpeed, allowedSpeed)) {
             startWarningLoop();
         } else {
@@ -1238,6 +1251,41 @@ public class ETCS {
                             Component.translatable(mode.translationKey()).getString()).getString(), 4000);
         }
         closeRouteSettings();
+    }
+
+    private void applyCbtcAto(StmMode activeMode) {
+        if (activeMode != StmMode.CBTC || !isCbtcAtoEnabled()) return;
+        // ATO holds the CBTC recommended speed (limit - 5 km/h) along the transmitted
+        // braking curve; the curve already closes to zero for a stop target.
+        double limit = Cbtc.clampLimit(speedLimit);
+        double targetKmh = Cbtc.recommendedSpeed(limit);
+        // km/h -> blocks/tick (train.speed * 20 * 3.6 is km/h).
+        double targetBlocks = targetKmh / 72.0;
+        if (!Double.isFinite(targetBlocks) || targetBlocks < 0) targetBlocks = 0;
+        double maxBlocks = train.maxSpeed() * Math.max(0.0, Math.min(1.0, train.throttle));
+        if (maxBlocks > 0) targetBlocks = Math.min(targetBlocks, maxBlocks);
+        double dir = backward ? -1.0 : 1.0;
+        train.targetSpeed = targetBlocks * dir;
+        train.manualTick = true;
+        train.approachTargetSpeed(1);
+    }
+
+    /** True while CBTC ATO automatic train operation is engaged. */
+    public boolean isCbtcAtoEnabled() {
+        TrainSettings settings = currentTrainSettings();
+        return settings != null && settings.atoEnabled;
+    }
+
+    /** Toggles CBTC ATO from the CBTC bottom bar (optimistic local update + save packet). */
+    public void toggleCbtcAto() {
+        TrainSettings current = currentTrainSettings();
+        if (current == null) return;
+        TrainSettings updated = current.copy();
+        updated.atoEnabled = !updated.atoEnabled;
+        saveTrainSettings(updated);
+        ETCSMessages.push("ato", ETCSMessages.Severity.INFO,
+                Component.translatable(updated.atoEnabled ? "realism.etcs.msg.ato_on"
+                        : "realism.etcs.msg.ato_off").getString(), 3000);
     }
 
     private static RouteGuidance currentGuidance() {

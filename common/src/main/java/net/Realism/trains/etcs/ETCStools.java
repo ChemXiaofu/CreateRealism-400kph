@@ -46,6 +46,34 @@ public class ETCStools {
         return rotationDegrees;
     }
 
+    /**
+     * Digital current-speed readout in a round hub at the needle pivot, like the CBTC dial:
+     * white outer ring, dark face and a centred white number.
+     */
+    public static void renderSpeedReadout(GuiGraphics graphics, net.minecraft.client.gui.Font font,
+                                          float cx, float cy, double speedKmh) {
+        int r = 28;
+        for (int dy = -r; dy <= r; dy++) {
+            int half = (int) Math.sqrt(r * r - dy * dy);
+            graphics.fill((int) cx - half, (int) cy + dy, (int) cx + half + 1, (int) cy + dy + 1, 0xFFFFFFFF);
+        }
+        int ri = 26;
+        for (int dy = -ri; dy <= ri; dy++) {
+            int half = (int) Math.sqrt(ri * ri - dy * dy);
+            graphics.fill((int) cx - half, (int) cy + dy, (int) cx + half + 1, (int) cy + dy + 1, 0xFF05101C);
+        }
+        String text = String.valueOf((int) Math.round(Math.max(0.0, speedKmh)));
+        float scale = 1.7f;
+        float w = font.width(text) * scale;
+        float h = font.lineHeight * scale;
+        PoseStack pose = graphics.pose();
+        pose.pushPose();
+        pose.translate(cx - w / 2f, cy - h / 2f, 0f);
+        pose.scale(scale, scale, 1f);
+        graphics.drawString(font, text, 0, 0, 0xFFFFFFFF, false);
+        pose.popPose();
+    }
+
     public static void renderElement(GuiGraphics graphics, ResourceLocation path, int x, int y, int width, int height) {
         RenderSystem.setShaderTexture(0, path);
         graphics.blit(path, x, y, 0, 0, width, height, width, height);

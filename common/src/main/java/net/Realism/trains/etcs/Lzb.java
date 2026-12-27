@@ -222,28 +222,28 @@ public final class Lzb {
     /**
      * G lamp state for the current situation.
      * <ul>
-     *   <li><b>Decelerating</b> ({@code curveDropping} or actual speed above Vsoll): the
-     *       permitted speed is running down on the braking curve or has already been
-     *       exceeded.</li>
-     *   <li><b>Preparing to decelerate</b>: a slower target speed is ahead
-     *       ({@code target.speedKmh() < actualKmh}).</li>
-     *   <li>{@link GState#FLASHING}: decelerating and (Vsoll - actual &lt;
-     *       {@link #G_FLASH_GAP_KMH} or actual above Vsoll) - decelerate immediately.</li>
-     *   <li>{@link GState#STEADY}: preparing or decelerating and (Vsoll - actual &lt;
-     *       {@link #G_STEADY_GAP_KMH}) - deceleration is coming up / in progress.</li>
-     *   <li>{@link GState#OFF}: nothing to warn about, the lamp stays dark (not drawn).</li>
+     *   <li>Overspeed above Vsoll: {@link GState#FLASHING} (decelerate immediately).</li>
+     *   <li>No deceleration announcement ({@code curveDropping} and
+     *       {@code approachingBrakingZone} both false, i.e. the ETCS braking curve is steady
+     *       / the limit is white): {@link GState#OFF}, even when the actual speed is close to
+     *       Vsoll.</li>
+     *   <li>Decelerating ({@code curveDropping}) and within {@link #G_FLASH_GAP_KMH} of Vsoll:
+     *       {@link GState#FLASHING}; otherwise within {@link #G_STEADY_GAP_KMH}:
+     *       {@link GState#STEADY} (deceleration coming up or in progress).</li>
+     *   <li>Otherwise {@link GState#OFF}.</li>
      * </ul>
      *
-     * @param curveDropping {@code true} while the permitted speed (Vsoll) is falling on the
-     *                      braking curve for an upcoming target
+     * @param curveDropping          {@code true} while the permitted speed (Vsoll) is falling on
+     *                               the braking curve for an upcoming target
+     * @param approachingBrakingZone {@code true} inside the ETCS warning braking distance
      */
-    public static GState gLamp(double actualKmh, double allowedKmh, Target target, boolean curveDropping) {
+    public static GState gLamp(double actualKmh, double allowedKmh, boolean curveDropping,
+                               boolean approachingBrakingZone) {
+        if (actualKmh > allowedKmh) return GState.FLASHING;
+        if (!curveDropping && !approachingBrakingZone) return GState.OFF;
         double gap = allowedKmh - actualKmh;
-        boolean overspeed = actualKmh > allowedKmh;
-        boolean decelerating = curveDropping || overspeed;
-        if (decelerating && (gap < G_FLASH_GAP_KMH || overspeed)) return GState.FLASHING;
-        boolean preparing = target.speedKmh() < actualKmh;
-        if ((preparing || decelerating) && gap < G_STEADY_GAP_KMH) return GState.STEADY;
+        if (curveDropping && gap < G_FLASH_GAP_KMH) return GState.FLASHING;
+        if (gap < G_STEADY_GAP_KMH) return GState.STEADY;
         return GState.OFF;
     }
 

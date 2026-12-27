@@ -92,7 +92,10 @@
   "realism.etcs.stm.mode.stm_france": "STM France (TVM430)",
   "realism.etcs.stm.mode.cbtc": "CBTC",
   "realism.etcs.msg.stm_mode": "控制系统：%s",
+  "realism.etcs.msg.ato_on": "ATO 已启用：自动驾驶运行",
+  "realism.etcs.msg.ato_off": "ATO 已退出：手动驾驶",
   "realism.gui.etcs.key.stm": "STM 系统切换",
+  "realism.gui.etcs.key.ato": "ATO 自动驾驶",
   "realism.gui.etcs.cbtc.menu": "菜单",
   "realism.gui.etcs.cbtc.destination": "终点站：",
   "realism.gui.etcs.cbtc.next_station": "下一站："

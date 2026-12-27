@@ -283,6 +283,8 @@ public class ETCSGui extends DLWindow {
                 () -> menuMove(1));
         addCbtcSoftKey(Cbtc.BTN_OK_X, Cbtc.BTN_Y, Cbtc.BTN_NAV_W, Cbtc.BTN_H, "enter",
                 this::menuAccept);
+        addCbtcSoftKey(Cbtc.BTN_ATO_X, Cbtc.BTN_Y, Cbtc.BTN_ATO_W, Cbtc.BTN_H, "ato",
+                this::toggleCbtcAto);
         refreshSoftKeyModes();
     }
 
@@ -395,6 +397,14 @@ public class ETCSGui extends DLWindow {
 
     private void scrollMessages(int delta) {
         ETCSMessages.scroll(delta);
+        ETCSsounds.playBeepSound();
+    }
+
+    /** CBTC ATO key: engages / disengages automatic train operation. */
+    private void toggleCbtcAto() {
+        ETCS etcs = etcs();
+        if (etcs == null) return;
+        etcs.toggleCbtcAto();
         ETCSsounds.playBeepSound();
     }
 

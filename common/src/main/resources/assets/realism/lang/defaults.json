@@ -92,7 +92,10 @@
   "realism.etcs.stm.mode.stm_france": "STM France (TVM430)",
   "realism.etcs.stm.mode.cbtc": "CBTC",
   "realism.etcs.msg.stm_mode": "Control system: %s",
+  "realism.etcs.msg.ato_on": "ATO engaged: automatic train operation",
+  "realism.etcs.msg.ato_off": "ATO disengaged: manual driving",
   "realism.gui.etcs.key.stm": "STM System Switch",
+  "realism.gui.etcs.key.ato": "ATO Automatic Train Operation",
   "realism.gui.etcs.cbtc.menu": "MENU",
   "realism.gui.etcs.cbtc.destination": "Dest:",
   "realism.gui.etcs.cbtc.next_station": "Next:"
