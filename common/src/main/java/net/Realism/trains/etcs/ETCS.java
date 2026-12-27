@@ -490,8 +490,9 @@ public class ETCS {
         final int cellX = xPos + 11, cellY = yPos + 245, cellW = 49, cellH = 37;
         final int slashGap = 4;
         int baseHeight = font.lineHeight * 2 + slashGap;
-        float scale = Math.min(2f, (cellW - 8f) / widest);
-        scale = Math.min(scale, (cellH - 4f) / baseHeight);
+        // Keep a clear margin inside the cell (about the same text height as "STM / France").
+        float scale = Math.min(2f, (cellW - 14f) / widest);
+        scale = Math.min(scale, (cellH - 10f) / baseHeight);
 
         float blockH = baseHeight * scale;
         float topY = cellY + (cellH - blockH) / 2f;
