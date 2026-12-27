@@ -440,7 +440,7 @@ public class ETCS {
         graphics.fill(xPos + 243, yPos + 216, xPos + 277, yPos + 242, DMI_BG);
     }
 
-    /** Draws the active STM system's name in place of the ETCS level / STM symbol cells. */
+    /** Draws the "STM" / system-name indicator in place of the ETCS level / STM symbol cells. */
     private void renderStmModeIndicator(GuiGraphics graphics, int xPos, int yPos, StmMode mode) {
         Font font = Minecraft.getInstance().font;
         drawStmIndicatorLine(graphics, font, mode.indicatorTop(),
@@ -449,12 +449,16 @@ public class ETCS {
                 xPos + 11, yPos + 283, 49, 36, 2f, 0xFFF2F2FA);
     }
 
-    /** One centered, scaled line inside a mode-indicator cell. */
+    /** One centered line inside a mode-indicator cell, shrunk if needed to fit the cell width. */
     private static void drawStmIndicatorLine(GuiGraphics graphics, Font font, String text,
                                              int cellX, int cellY, int cellW, int cellH,
-                                             float scale, int color) {
+                                             float maxScale, int color) {
         if (text == null || text.isEmpty()) return;
-        float width = font.width(text) * scale;
+        int textWidth = font.width(text);
+        if (textWidth <= 0) return;
+        // Long names ("France", "PZB/LZB") are scaled down so they stay inside the cell.
+        float scale = Math.min(maxScale, (cellW - 6f) / textWidth);
+        float width = textWidth * scale;
         float height = font.lineHeight * scale;
         PoseStack pose = graphics.pose();
         pose.pushPose();
