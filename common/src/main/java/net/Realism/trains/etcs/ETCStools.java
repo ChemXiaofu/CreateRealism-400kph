@@ -25,10 +25,14 @@ public class ETCStools {
         if (useMph){
             speed =  speed * 0.621371192f;
         }
+        // 400kph DMI dial: 0..160 on the expanded arc, 160..420 compressed to the end stop
+        if (speed > 420f) {
+            speed = 420f;
+        }
         if (speed <= 160f) {
             rotationDegrees = -151.5f + (1.134f) * speed;
         } else {
-            rotationDegrees = 30f + ((0.671f) * (speed - 160f));
+            rotationDegrees = 30f + ((0.4175f) * (speed - 160f));
         }
 
         return rotationDegrees;
@@ -48,8 +52,8 @@ public class ETCStools {
         float startAngleRad = -233.5f * (float)(Math.PI / 180);
         float endAngleRad;
 
-        if(maxSpeed > 300) {
-            maxSpeed = 300;
+        if(maxSpeed > 420) {
+            maxSpeed = 420;
         }
         if(RealismConfig.CLIENT.ETCSMPH.get()) {
             maxSpeed =  (maxSpeed * 0.621371192);
@@ -58,7 +62,7 @@ public class ETCStools {
         if (maxSpeed <= 160) {
             endAngleRad = (float) ((-233.5f + (1.134f * maxSpeed)) * (float)(Math.PI / 180));
         } else {
-            endAngleRad = (float) ((-50f + (0.671f * (maxSpeed - 160f))) * (float)(Math.PI / 180));
+            endAngleRad = (float) ((-52.06f + (0.4175f * (maxSpeed - 160f))) * (float)(Math.PI / 180));
         }
 
         // Extract color components
