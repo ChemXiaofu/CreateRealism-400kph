@@ -22,10 +22,10 @@ import java.util.Map;
  * that path. The caller then uses the travelled distance as the stop target, so the braking
  * curve closes to zero at the guard point instead of at a fixed block boundary.
  * <p>
- * The margin is at least 2.5 carriage lengths of the driving train (measured from its leading
- * and trailing points). If that cannot be measured, the fixed fallback carriage length is used.
- * A manual value configured in the CBTC settings menu can only raise the margin, never lower
- * it below the 2.5-carriage minimum.
+ * The margin is at least one carriage length of the driving train (measured from the train's
+ * own total length per carriage). If that cannot be measured, the fixed fallback carriage
+ * length is used. A manual value configured in the CBTC settings menu can only raise the
+ * margin, never lower it below the one-carriage minimum.
  */
 public final class MovingBlock {
     private MovingBlock() {}
@@ -33,7 +33,7 @@ public final class MovingBlock {
     /** Fallback guard distance (a typical carriage length) when nothing can be measured. */
     public static final double FALLBACK_MARGIN_M = 25.0;
     /** Automatic safety margin, in carriage lengths. Also the hard lower bound for manual values. */
-    public static final double MIN_MARGIN_FACTOR = 2.5;
+    public static final double MIN_MARGIN_FACTOR = 1.0;
     /** Manual margin limits, in metres. Zero means "automatic". */
     public static final double MAX_MARGIN_M = 200.0;
 
@@ -51,7 +51,7 @@ public final class MovingBlock {
     }
 
     /**
-     * Effective safety margin for the given train in metres: at least 2.5 carriage lengths;
+     * Effective safety margin for the given train in metres: at least one carriage length;
      * a manually configured value only applies when it is larger than that minimum.
      */
     public static double marginFor(Train train) {
@@ -61,27 +61,38 @@ public final class MovingBlock {
         return Math.max(minimum, Math.min(MAX_MARGIN_M, configured));
     }
 
+    /** Smallest per-carriage length accepted as real geometry; anything shorter is bogus. */
+    private static final double MIN_CARRIAGE_LENGTH_M = 2.0;
+
     /**
-     * Measured length of the train's first carriage in metres, i.e. the distance between its
-     * outermost leading and trailing travelling points. Falls back to
-     * {@link #FALLBACK_MARGIN_M} when the geometry is unavailable.
+     * Measured carriage length in metres, used as the unit of the safety margin.
+     * <p>
+     * Uses the train's total length divided by its carriage count: Create reports the total
+     * length along the track from the bogey layout (including the half wheel spacings at the
+     * train ends and the couplings between carriages), so this is a true along-track pitch
+     * and stays correct for curves and for single-bogey carriages alike. Measuring only the
+     * first carriage's leading/trailing travelling points is wrong for a single-bogey
+     * carriage, where those two points are merely the wheel spacing (~2 m) apart and would
+     * shrink the margin to almost nothing. Falls back to {@link #FALLBACK_MARGIN_M} when the
+     * geometry is unavailable or implausibly short.
      */
     public static double carriageLength(Train train) {
         if (train == null || train.carriages == null || train.carriages.isEmpty() || train.graph == null) {
             return FALLBACK_MARGIN_M;
         }
         try {
-            Carriage carriage = train.carriages.get(0);
-            TravellingPoint lead = carriage.getLeadingPoint();
-            TravellingPoint trail = carriage.getTrailingPoint();
-            if (lead == null || trail == null || lead.edge == null || trail.edge == null) {
-                return FALLBACK_MARGIN_M;
+            int count = train.carriages.size();
+            double total = train.getTotalLength();
+            if (count > 0 && total > 0) {
+                double perCarriage = total / count;
+                if (perCarriage > MIN_CARRIAGE_LENGTH_M) {
+                    return perCarriage;
+                }
             }
-            double length = lead.getPosition(train.graph).distanceTo(trail.getPosition(train.graph));
-            return length > 1.0 ? length : FALLBACK_MARGIN_M;
         } catch (RuntimeException e) {
-            return FALLBACK_MARGIN_M;
+            // fall through to the fallback length
         }
+        return FALLBACK_MARGIN_M;
     }
 
     /**
