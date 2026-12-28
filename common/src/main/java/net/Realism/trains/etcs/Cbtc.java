@@ -5,6 +5,7 @@ import com.mojang.math.Axis;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 
 import java.util.Locale;
 
@@ -85,6 +86,18 @@ public final class Cbtc {
     private static final int COL_GREEN = 0xFF2D9033;
     private static final int COL_DEEP_BLUE = 0xFF2597E6;
 
+    /**
+     * 11区 skip-stop icon (跳停), extracted unchanged from the specification's Table 10 icon.
+     * Shown under the CTC level label (13/14区 column) when the destination differs from the
+     * next station; the spec's blank initial state is represented by drawing nothing.
+     */
+    private static final ResourceLocation SKIP_STOP_ICON =
+            new ResourceLocation("realism:textures/cbtc_skip.png");
+    private static final int SKIP_ICON_X = 445;
+    private static final int SKIP_ICON_Y = 157;
+    private static final int SKIP_ICON_W = 62;
+    private static final int SKIP_ICON_H = 29;
+
     /** Clamps a synced allowed speed to the CBTC ceiling. Negative/unsynced values mean 160. */
     public static double clampLimit(double limitKmh) {
         if (Double.isNaN(limitKmh) || limitKmh < 0) return MAX_SPEED_KMH;
@@ -123,10 +136,27 @@ public final class Cbtc {
         renderDial(graphics, font, xPos, yPos, speed, limit, recommended, !atoEnabled);
         renderStationNames(graphics, font, xPos, yPos, destination, nextStation);
         renderModeLabels(graphics, font, xPos, yPos, atoEnabled);
+        renderSkipStopIcon(graphics, xPos, yPos, destination, nextStation);
         renderBottomBar(graphics, font, xPos, yPos, dayTimeTicks, atoEnabled);
         if (!overlayOpen) {
             renderMessageWindow(graphics, font, xPos, yPos);
         }
+    }
+
+    /**
+     * 11区 skip-stop icon, placed below the CTC control-level label as requested. Visible only
+     * when the destination is known, the next station is known, and the two differ (i.e. the
+     * train will pass the next station without stopping). The specification's initial state
+     * is empty, so nothing is drawn otherwise.
+     */
+    private static void renderSkipStopIcon(GuiGraphics graphics, int xPos, int yPos,
+                                           String destination, String nextStation) {
+        if (destination == null || nextStation == null) return;
+        String dest = destination.trim();
+        String next = nextStation.trim();
+        if (dest.isEmpty() || next.isEmpty() || dest.equals(next)) return;
+        graphics.blit(SKIP_STOP_ICON, xPos + SKIP_ICON_X, yPos + SKIP_ICON_Y, 0, 0,
+                SKIP_ICON_W, SKIP_ICON_H, SKIP_ICON_W, SKIP_ICON_H);
     }
 
     /** 1区: dark when normal, orange above recommended speed, red above the limit. */
