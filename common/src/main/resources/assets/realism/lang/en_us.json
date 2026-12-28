@@ -114,6 +114,9 @@
   "realism.gui.etcs.cbtc.menu.margin": "Safety margin",
   "realism.etcs.cbtc.margin.auto": "Auto (%s m)",
   "realism.etcs.cbtc.margin.manual": "Manual (%s m)",
+  "realism.gui.etcs.cbtc.menu.schematic": "Ahead route",
+  "realism.etcs.cbtc.toggle.on": "ON",
+  "realism.etcs.cbtc.toggle.off": "OFF",
   "realism.gui.etcs.cbtc.menu.back": "Back",
   "realism.etcs.cbtc.menu.hint": "OK: change  MENU: close",
   "realism.etcs.cbtc.menu.hint_edit": "UP/DOWN: adjust  OK: save"

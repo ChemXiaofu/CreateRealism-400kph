@@ -81,6 +81,8 @@ public class ETCSGui extends DLWindow {
 
     private final ITrainInterface rtrain;
     private DisplayComponent display;
+    /** Whether the CBTC ahead-schematic strip currently extends the focused window. */
+    private boolean schematicStripShown = false;
     private final List<SoftKey> softKeys = new ArrayList<>();
     /** DragonLib reports GLFW repeats as presses, so track Enter until its release event. */
     private final Set<Integer> heldEnterKeys = new HashSet<>();
@@ -182,6 +184,9 @@ public class ETCSGui extends DLWindow {
                 BEZEL, BEZEL,
                 (int) Math.ceil(DMI_WIDTH * focusedScale),
                 (int) Math.ceil(DMI_HEIGHT * focusedScale)));
+        ETCS initial = etcs();
+        updateStripLayout(initial != null && initial.getActiveStmMode() == StmMode.CBTC
+                && initial.isCbtcShowSchematicEnabled());
 
         // Keyboard zoom shortcut. Key events reach the window manager (and the focused
         // component), never windows themselves, so the listener lives on the manager.
@@ -312,6 +317,31 @@ public class ETCSGui extends DLWindow {
         GuiUtils.fill(g, BEZEL - 1, h - BEZEL, w - 2 * BEZEL + 2, 1, DLColor.fromInt(GLASS_EDGE));
         GuiUtils.fill(g, BEZEL - 1, BEZEL - 1, 1, h - 2 * BEZEL + 2, DLColor.fromInt(GLASS_EDGE));
         GuiUtils.fill(g, w - BEZEL, BEZEL - 1, 1, h - 2 * BEZEL + 2, DLColor.fromInt(GLASS_EDGE));
+    }
+
+    /**
+     * Extends the focused window and its display surface downwards when the CBTC ahead-track
+     * schematic strip is visible, keeping the window centered on screen. Soft keys stay anchored
+     * to the DMI origin so their hit zones remain correct.
+     */
+    private void updateStripLayout(boolean show) {
+        if (show == schematicStripShown) return;
+        schematicStripShown = show;
+        int bw = (int) Math.ceil(DMI_WIDTH * focusedScale);
+        int bh = (int) Math.ceil((DMI_HEIGHT + (show ? Cbtc.SCHEMATIC_HEIGHT : 0)) * focusedScale);
+        int w = bw + 2 * BEZEL;
+        int h = bh + 2 * BEZEL;
+        setSize(w, h);
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.getWindow() != null) {
+            int screenW = mc.getWindow().getGuiScaledWidth();
+            int screenH = mc.getWindow().getGuiScaledHeight();
+            setX((screenW - w) / 2.0);
+            setY((screenH - h) / 2.0);
+        }
+        if (display != null) {
+            display.setSize(bw, bh);
+        }
     }
 
     /** Places the window, the DMI surface and all soft keys for the current focused scale. */
@@ -634,6 +664,8 @@ public class ETCSGui extends DLWindow {
             ETCS etcs = rtrain != null ? rtrain.realism$getETCS() : null;
             syncImeAnchor(etcs);
             refreshSoftKeyModes();
+            updateStripLayout(etcs != null && etcs.getActiveStmMode() == StmMode.CBTC
+                    && etcs.isCbtcShowSchematicEnabled());
             if (etcs == null || !etcs.toUpdate
                     || !RealismConfig.CLIENT.ETCSEnable.get()
                     || !RealismConfig.COMMON.GlobalETCSEnable.get()) {

@@ -26,6 +26,8 @@ public class TrainSettings {
     public boolean cbtcMovingBlock = true;
     /** CBTC moving-block safety margin in metres; 0 = automatic (2.5 carriage lengths). */
     public double cbtcMarginM = 0.0;
+    /** Show the ahead track schematic strip under the CBTC DMI (off by default). */
+    public boolean cbtcShowSchematic = false;
 
     public double customAcceleration = 1.0;
 
@@ -50,6 +52,7 @@ public class TrainSettings {
         copy.atoEnabled = atoEnabled;
         copy.cbtcMovingBlock = cbtcMovingBlock;
         copy.cbtcMarginM = cbtcMarginM;
+        copy.cbtcShowSchematic = cbtcShowSchematic;
         copy.customAcceleration = customAcceleration;
         copy.customMaxTilt = customMaxTilt;
         copy.customMinSpeed = customMinSpeed;
@@ -106,6 +109,7 @@ public class TrainSettings {
         tag.putBoolean("AtoEnabled", this.atoEnabled);
         tag.putBoolean("CbtcMovingBlock", this.cbtcMovingBlock);
         tag.putDouble("CbtcMarginM", this.cbtcMarginM);
+        tag.putBoolean("CbtcShowSchematic", this.cbtcShowSchematic);
         tag.putDouble("CustomAcceleration", this.customAcceleration);
         tag.putFloat("CustomMaxTilt", this.customMaxTilt);
         tag.putDouble("CustomMinSpeed", this.customMinSpeed);
@@ -122,6 +126,7 @@ public class TrainSettings {
         settings.atoEnabled = tag.getBoolean("AtoEnabled");
         settings.cbtcMovingBlock = !tag.contains("CbtcMovingBlock") || tag.getBoolean("CbtcMovingBlock");
         settings.cbtcMarginM = tag.getDouble("CbtcMarginM");
+        settings.cbtcShowSchematic = tag.contains("CbtcShowSchematic") && tag.getBoolean("CbtcShowSchematic");
         settings.customAcceleration = tag.getDouble("CustomAcceleration");
         settings.customMaxTilt = tag.getFloat("CustomMaxTilt");
         settings.customMinSpeed = tag.getDouble("CustomMinSpeed");

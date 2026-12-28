@@ -109,6 +109,9 @@
   "realism.gui.etcs.cbtc.menu.margin": "安全余量",
   "realism.etcs.cbtc.margin.auto": "自动（%s m）",
   "realism.etcs.cbtc.margin.manual": "手动（%s m）",
+  "realism.gui.etcs.cbtc.menu.schematic": "前方线路",
+  "realism.etcs.cbtc.toggle.on": "开",
+  "realism.etcs.cbtc.toggle.off": "关",
   "realism.gui.etcs.cbtc.menu.back": "返回",
   "realism.etcs.cbtc.menu.hint": "OK 切换  MENU 关闭",
   "realism.etcs.cbtc.menu.hint_edit": "上下键调整  OK 保存"

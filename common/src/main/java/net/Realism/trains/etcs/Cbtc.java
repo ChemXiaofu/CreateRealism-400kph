@@ -5,6 +5,7 @@ import com.mojang.math.Axis;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import net.Realism.trains.RouteSchematic;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.Locale;
@@ -124,7 +125,7 @@ public final class Cbtc {
     public static void render(GuiGraphics graphics, int xPos, int yPos, double actualSpeedKmh,
                               double limitKmh, double targetDistanceM, String destination,
                               String nextStation, long dayTimeTicks, boolean overlayOpen,
-                              boolean atoEnabled) {
+                              boolean atoEnabled, boolean showSchematic, RouteSchematic schematic) {
         Font font = net.minecraft.client.Minecraft.getInstance().font;
         double limit = clampLimit(limitKmh);
         double recommended = recommendedSpeed(limit);
@@ -140,6 +141,9 @@ public final class Cbtc {
         renderBottomBar(graphics, font, xPos, yPos, dayTimeTicks, atoEnabled);
         if (!overlayOpen) {
             renderMessageWindow(graphics, font, xPos, yPos);
+        }
+        if (showSchematic) {
+            renderSchematic(graphics, xPos, yPos, schematic);
         }
     }
 
@@ -305,10 +309,10 @@ public final class Cbtc {
     public static final int MENU_PANEL_X = 148;
     public static final int MENU_PANEL_Y = 92;
     public static final int MENU_PANEL_W = 240;
-    public static final int MENU_PANEL_H = 152;
+    public static final int MENU_PANEL_H = 178;
     public static final int MENU_ROWS_Y = MENU_PANEL_Y + 34;
     public static final int MENU_ROW_H = 26;
-    public static final int MENU_ROW_COUNT = 3;
+    public static final int MENU_ROW_COUNT = 4;
 
     /** Row index under a click inside the CBTC menu panel, or -1 outside any row. */
     public static int menuRowAt(double dmiX, double dmiY) {
@@ -338,8 +342,8 @@ public final class Cbtc {
      */
     public static void renderMenu(GuiGraphics graphics, Font font, int xPos, int yPos,
                                   boolean movingBlock, double effectiveMarginM, boolean marginAuto,
-                                  double autoMarginM, int selectedIndex, boolean editingMargin,
-                                  double draftMarginM) {
+                                  double autoMarginM, boolean showSchematic, int selectedIndex,
+                                  boolean editingMargin, double draftMarginM) {
         int x0 = xPos + MENU_PANEL_X;
         int y0 = yPos + MENU_PANEL_Y;
         int w = MENU_PANEL_W;
@@ -371,12 +375,247 @@ public final class Cbtc {
         drawMenuRow(graphics, font, x0, w, rowY + MENU_ROW_H, marginLabel, marginValue, selectedIndex == 1,
                 editingMargin, amber);
 
+        String schematicLabel = Component.translatable("realism.gui.etcs.cbtc.menu.schematic").getString();
+        String schematicValue = Component.translatable(showSchematic
+                ? "realism.etcs.cbtc.toggle.on" : "realism.etcs.cbtc.toggle.off").getString();
+        drawMenuRow(graphics, font, x0, w, rowY + 2 * MENU_ROW_H, schematicLabel, schematicValue,
+                selectedIndex == 2, false, amber);
+
         String backLabel = Component.translatable("realism.gui.etcs.cbtc.menu.back").getString();
-        drawMenuRow(graphics, font, x0, w, rowY + 2 * MENU_ROW_H, backLabel, "", selectedIndex == 2, false, amber);
+        drawMenuRow(graphics, font, x0, w, rowY + 3 * MENU_ROW_H, backLabel, "", selectedIndex == 3, false, amber);
 
         String hint = Component.translatable(editingMargin ? "realism.etcs.cbtc.menu.hint_edit"
                 : "realism.etcs.cbtc.menu.hint").getString();
         graphics.drawString(font, hint, x0 + 8, y0 + h - 14, COL_GREY, false);
+    }
+
+    // ------------------------------------------------------------------ ahead schematic strip
+
+    /** The schematic strip is appended directly below the 401 px CBTC screen when enabled. */
+    public static final int SCHEMATIC_Y = 401;
+    public static final int SCHEMATIC_HEIGHT = 58;
+    private static final float SCHEMATIC_X0 = 26f;
+    private static final float SCHEMATIC_X1 = 528f;
+    private static final float SCHEMATIC_LINE_Y = 31f;
+    private static final float SCHEMATIC_UP_Y = 15f;
+    private static final float SCHEMATIC_DOWN_Y = 46f;
+    private static final float SCHEMATIC_CURVE_W = 24f;
+    private static final double SCHEMATIC_RANGE_M = RouteSchematic.RANGE_M;
+
+    private static final int SCH_BG = 0xFF000C19;
+    private static final int SCH_BORDER = 0xFF1E2C3E;
+    private static final int SCH_TRACK = 0xFFD6DCE2;
+    private static final int SCH_BRANCH = 0xFF5C6B81;
+    private static final int SCH_SIGNAL_GREEN = 0xFF34C45C;
+    private static final int SCH_SIGNAL_RED = 0xFFE84A50;
+    private static final int SCH_SIGNAL_YELLOW = 0xFFFFC83C;
+    private static final int SCH_TRAIN_FILL = 0xFFF2B01E;
+    private static final int SCH_TRAIN_EDGE = 0xFFFFDC78;
+    private static final int SCH_GUARD = 0xFFE84A50;
+
+    private static float schematicX(double distance) {
+        double clamped = Math.max(0.0, Math.min(SCHEMATIC_RANGE_M, distance));
+        return (float) (SCHEMATIC_X0 + clamped / SCHEMATIC_RANGE_M * (SCHEMATIC_X1 - SCHEMATIC_X0));
+    }
+
+    private static float schematicLane(boolean up) {
+        return up ? SCHEMATIC_UP_Y : SCHEMATIC_DOWN_Y;
+    }
+
+    private static float schematicSmooth(float t) {
+        t = Math.max(0f, Math.min(1f, t));
+        return t * t * (3f - 2f * t);
+    }
+
+    /** Lane height of the planned route at local x, following the first active (diverging) fork. */
+    private static float routeLaneY(float localX, RouteSchematic.ForkMark activeFork) {
+        if (activeFork == null) return SCHEMATIC_LINE_Y;
+        float xf = schematicX(activeFork.distance);
+        if (localX <= xf) return SCHEMATIC_LINE_Y;
+        float lane = schematicLane(activeFork.up);
+        float t = (localX - xf) / SCHEMATIC_CURVE_W;
+        if (t >= 1f) return lane;
+        return SCHEMATIC_LINE_Y + (lane - SCHEMATIC_LINE_Y) * schematicSmooth(t);
+    }
+
+    private static void schSegment(GuiGraphics g, float x0, float y0, float x1, float y1,
+                                   int thickness, int color) {
+        float dx = x1 - x0, dy = y1 - y0;
+        int steps = Math.max(1, (int) Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * 1.5f));
+        int size = Math.max(1, thickness);
+        for (int i = 0; i <= steps; i++) {
+            float t = i / (float) steps;
+            int x = Math.round(x0 + dx * t - (size - 1) / 2f);
+            int y = Math.round(y0 + dy * t - (size - 1) / 2f);
+            g.fill(x, y, x + size, y + size, color);
+        }
+    }
+
+    private static void schCurve(GuiGraphics g, int ox, int oy, float xf, float baseY,
+                                 float targetY, int color) {
+        float prevX = xf, prevY = baseY;
+        for (int i = 1; i <= 14; i++) {
+            float t = i / 14f;
+            float x = xf + SCHEMATIC_CURVE_W * t;
+            float y = baseY + (targetY - baseY) * schematicSmooth(t);
+            schSegment(g, ox + prevX, oy + prevY, ox + x, oy + y, 1, color);
+            prevX = x;
+            prevY = y;
+        }
+    }
+
+    private static void schFade(GuiGraphics g, int ox, int oy, float x0, float x1, float y,
+                                int color, float fadeLen) {
+        float span = x1 - x0;
+        if (span <= 0f) return;
+        for (float x = x0; x < x1; x += 1.5f) {
+            float xe = Math.min(x + 1.5f, x1);
+            float k = (xe > x1 - fadeLen) ? Math.max(0f, (x1 - xe) / fadeLen) : 1f;
+            int r = (int) (((color >> 16) & 0xFF) * k + ((SCH_BG >> 16) & 0xFF) * (1f - k));
+            int gr = (int) (((color >> 8) & 0xFF) * k + ((SCH_BG >> 8) & 0xFF) * (1f - k));
+            int b = (int) ((color & 0xFF) * k + (SCH_BG & 0xFF) * (1f - k));
+            int blended = 0xFF000000 | (r << 16) | (gr << 8) | b;
+            int ix0 = Math.round(ox + x);
+            int ix1 = Math.round(ox + xe);
+            if (ix1 <= ix0) ix1 = ix0 + 1;
+            int iy = Math.round(oy + y);
+            g.fill(ix0, iy, ix1, iy + 2, blended);
+        }
+    }
+
+    private static void schDiamond(GuiGraphics g, int cx, int cy, int radius, int color) {
+        fillTriangle(g, cx, cy - radius, cx - radius, cy, cx + radius, cy, color);
+        fillTriangle(g, cx - radius, cy, cx + radius, cy, cx, cy + radius, color);
+    }
+
+    private static void schCircle(GuiGraphics g, int cx, int cy, int radius, int color) {
+        for (int dy = -radius; dy <= radius; dy++) {
+            int half = (int) Math.sqrt(radius * radius - dy * dy);
+            g.fill(cx - half, cy + dy, cx + half + 1, cy + dy + 1, color);
+        }
+    }
+
+    /**
+     * Draws the ahead-track schematic strip below the CBTC screen: own train at the left, bright
+     * planned route, dim side branches at turnouts, signal lamps (brass = diamond), preceding
+     * trains as amber carriage rectangles at their true positions, and the red inverted triangle
+     * marking the moving-block guard point behind the nearest preceding train. No distance text.
+     */
+    private static void renderSchematic(GuiGraphics graphics, int xPos, int yPos,
+                                        RouteSchematic schematic) {
+        int ox = xPos;
+        int oy = yPos + SCHEMATIC_Y;
+        graphics.fill(ox, oy, ox + 536, oy + SCHEMATIC_HEIGHT, SCH_BG);
+        graphics.fill(ox, oy, ox + 536, oy + 1, SCH_BORDER);
+
+        if (schematic == null) schematic = RouteSchematic.empty();
+        RouteSchematic.ForkMark activeFork = null;
+        for (RouteSchematic.ForkMark f : schematic.forks) {
+            if (f.active) {
+                activeFork = f;
+                break;
+            }
+        }
+
+        // 1) dim branches / unused directions
+        for (RouteSchematic.ForkMark f : schematic.forks) {
+            if (f == activeFork) continue;
+            float xf = schematicX(f.distance);
+            boolean afterActive = activeFork != null && f.distance > activeFork.distance;
+            float baseY = afterActive ? schematicLane(activeFork.up) : SCHEMATIC_LINE_Y;
+            float targetY = afterActive ? SCHEMATIC_LINE_Y : schematicLane(f.up);
+            schCurve(graphics, ox, oy, xf, baseY, targetY, SCH_BRANCH);
+            float stubStart = xf + SCHEMATIC_CURVE_W;
+            schFade(graphics, ox, oy, stubStart, Math.min(stubStart + 42f, SCHEMATIC_X1),
+                    targetY, SCH_BRANCH, 22f);
+            int sx = Math.round(ox + xf), sy = Math.round(oy + baseY);
+            graphics.fill(sx - 1, sy - 1, sx + 2, sy + 2, SCH_TRACK);
+        }
+
+        // 2) planned route in bright track colour
+        if (activeFork != null) {
+            float xf = schematicX(activeFork.distance);
+            int ly = Math.round(oy + SCHEMATIC_LINE_Y);
+            graphics.fill(Math.round(ox + SCHEMATIC_X0), ly - 1,
+                    Math.round(ox + xf), ly + 1, SCH_TRACK);
+            float lane = schematicLane(activeFork.up);
+            float prevX = xf, prevY = SCHEMATIC_LINE_Y;
+            for (int i = 1; i <= 14; i++) {
+                float t = i / 14f;
+                float x = xf + SCHEMATIC_CURVE_W * t;
+                float y = SCHEMATIC_LINE_Y + (lane - SCHEMATIC_LINE_Y) * schematicSmooth(t);
+                schSegment(graphics, ox + prevX, oy + prevY, ox + x, oy + y, 2, SCH_TRACK);
+                prevX = x;
+                prevY = y;
+            }
+            int laneScreen = Math.round(oy + lane);
+            graphics.fill(Math.round(ox + xf + SCHEMATIC_CURVE_W), laneScreen - 1,
+                    Math.round(ox + SCHEMATIC_X1), laneScreen + 1, SCH_TRACK);
+            int fx = Math.round(ox + xf), fy = Math.round(oy + SCHEMATIC_LINE_Y);
+            graphics.fill(fx - 1, fy - 1, fx + 2, fy + 2, SCH_TRACK);
+            // unused straight continuation after the diverging fork fades out as a dim stub
+            schFade(graphics, ox, oy, xf, Math.min(xf + 46f, SCHEMATIC_X1),
+                    SCHEMATIC_LINE_Y, SCH_BRANCH, 22f);
+        } else {
+            int ly = Math.round(oy + SCHEMATIC_LINE_Y);
+            graphics.fill(Math.round(ox + SCHEMATIC_X0), ly - 1,
+                    Math.round(ox + SCHEMATIC_X1), ly + 1, SCH_TRACK);
+        }
+
+        // 3) own train marker (fixed at the left)
+        fillTriangle(graphics, ox + 7, oy + 21, ox + 7, oy + 41, ox + 23, oy + 31, COL_WHITE);
+
+        // 4) preceding trains, carriage by carriage at their real relative position
+        for (RouteSchematic.TrainMark train : schematic.trains) {
+            for (RouteSchematic.CarSpan span : train.spans) {
+                float xs = schematicX(span.start);
+                float xe = schematicX(span.end);
+                if (xs >= SCHEMATIC_X1) continue;
+                float center = (xs + xe) * 0.5f;
+                float yc = routeLaneY(center, activeFork);
+                int x0 = Math.round(ox + xs);
+                int x1 = Math.round(ox + xe);
+                if (x1 - x0 < 3) x1 = x0 + 3;
+                int cy = Math.round(oy + yc);
+                graphics.fill(x0, cy - 4, x1, cy + 5, SCH_TRAIN_FILL);
+                graphics.fill(x0, cy - 5, x1, cy - 4, SCH_TRAIN_EDGE);
+                graphics.fill(x0, cy + 5, x1, cy + 6, SCH_TRAIN_EDGE);
+                graphics.fill(x0 - 1, cy - 4, x0, cy + 5, SCH_TRAIN_EDGE);
+                graphics.fill(x1, cy - 4, x1 + 1, cy + 5, SCH_TRAIN_EDGE);
+            }
+        }
+
+        // 5) moving-block guard point: red inverted triangle above the route line
+        if (!Double.isNaN(schematic.guardDistance) && schematic.guardDistance >= 0.0
+                && schematic.guardDistance <= SCHEMATIC_RANGE_M) {
+            float gx = schematicX(schematic.guardDistance);
+            float gy = routeLaneY(gx, activeFork);
+            int cx = Math.round(ox + gx);
+            int tip = Math.round(oy + gy - 3);
+            fillTriangle(graphics, cx - 5, tip - 9, cx + 5, tip - 9, cx, tip, SCH_GUARD);
+        }
+
+        // 6) signals (normal = round lamp, brass/cross = diamond lamp), colour = current aspect
+        for (RouteSchematic.SignalMark signal : schematic.signals) {
+            float xs = schematicX(signal.distance);
+            if (xs < SCHEMATIC_X0 || xs > SCHEMATIC_X1) continue;
+            float ys = routeLaneY(xs, activeFork);
+            int sx = Math.round(ox + xs);
+            int stemTop = Math.round(oy + ys - 6);
+            int stemBottom = Math.round(oy + ys);
+            graphics.fill(sx, stemTop, sx + 1, stemBottom, 0xFF8C98AA);
+            int cy = Math.round(oy + ys - 8.5f);
+            int color = signal.color == RouteSchematic.COLOR_GREEN ? SCH_SIGNAL_GREEN
+                    : signal.color == RouteSchematic.COLOR_YELLOW ? SCH_SIGNAL_YELLOW
+                    : SCH_SIGNAL_RED;
+            if (signal.cross) {
+                schDiamond(graphics, sx, cy, 5, 0xFFFFE88C);
+                schDiamond(graphics, sx, cy, 4, color);
+            } else {
+                schCircle(graphics, sx, cy, 4, 0xFF060F1C);
+                schCircle(graphics, sx, cy, 3, color);
+            }
+        }
     }
 
     private static void drawMenuRow(GuiGraphics graphics, Font font, int x0, int w, int y,

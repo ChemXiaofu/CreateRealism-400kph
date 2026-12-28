@@ -4,6 +4,7 @@ import com.simibubi.create.CreateClient;
 import net.Realism.Interfaces.ITrainInterface;
 import net.Realism.RealismMod;
 import net.Realism.trains.etcs.ETCS;
+import net.Realism.trains.RouteSchematic;
 import net.Realism.trains.etcs.ETCS.SpeedLimit;
 import net.Realism.util.S2CPacket;
 import net.minecraft.client.Minecraft;
@@ -37,13 +38,16 @@ public class ETCSSyncPacket implements S2CPacket {
     private final String nextStationName;
     /** Server-side actual speed (km/h), used by the CBTC dial for a smooth needle. */
     private final double actualSpeedKmh;
+    /** CBTC ahead track schematic (empty when the display option is off). */
+    private final RouteSchematic schematic;
 
     public ETCSSyncPacket(UUID trainId, double distanceToSignal, double speedLimit, float needleRotation,
                          boolean backward, double emergencyBrakingDist, double serviceBrakingDist,
                          double warningBrakingDist, boolean cachedCurveIsDropping, List<SpeedLimit> speedLimits,
                          int zoom, boolean newRoute, double distanceToBrakingPoint, boolean toUpdate,
                          double distToDestination, boolean destBehind, byte turnDir, double turnDistance,
-                         byte turn2Dir, double turn2Distance, String nextStationName, double actualSpeedKmh) {
+                         byte turn2Dir, double turn2Distance, String nextStationName, double actualSpeedKmh,
+                         RouteSchematic schematic) {
         this.trainId = trainId;
         this.distanceToSignal = distanceToSignal;
         this.speedLimit = speedLimit;
@@ -66,6 +70,7 @@ public class ETCSSyncPacket implements S2CPacket {
         this.turn2Distance = turn2Distance;
         this.nextStationName = nextStationName == null ? "" : nextStationName;
         this.actualSpeedKmh = actualSpeedKmh;
+        this.schematic = schematic == null ? RouteSchematic.empty() : schematic;
     }
 
     public static ETCSSyncPacket read(FriendlyByteBuf buffer) {
@@ -98,12 +103,13 @@ public class ETCSSyncPacket implements S2CPacket {
         double turn2Distance = buffer.readDouble();
         String nextStationName = buffer.readUtf();
         double actualSpeedKmh = buffer.readDouble();
+        RouteSchematic schematic = RouteSchematic.read(buffer);
 
         return new ETCSSyncPacket(trainId, distanceToSignal, speedLimit, needleRotation, backward,
                 emergencyBrakingDist, serviceBrakingDist, warningBrakingDist, cachedCurveIsDropping,
                 speedLimits, zoom, newRoute, distanceToBrakingPoint, toUpdate,
                 distToDestination, destBehind, turnDir, turnDistance, turn2Dir, turn2Distance,
-                nextStationName, actualSpeedKmh);
+                nextStationName, actualSpeedKmh, schematic);
     }
 
 
@@ -139,6 +145,7 @@ public class ETCSSyncPacket implements S2CPacket {
         buffer.writeDouble(turn2Distance);
         buffer.writeUtf(nextStationName);
         buffer.writeDouble(actualSpeedKmh);
+        schematic.write(buffer);
     }
 
     @Override
@@ -157,7 +164,7 @@ public class ETCSSyncPacket implements S2CPacket {
                             emergencyBrakingDist, serviceBrakingDist, warningBrakingDist,
                             cachedCurveIsDropping, speedLimits, zoom, newRoute, distanceToBrakingPoint, toUpdate,
                             distToDestination, destBehind, turnDir, turnDistance, turn2Dir, turn2Distance,
-                            nextStationName, actualSpeedKmh
+                            nextStationName, actualSpeedKmh, schematic
                     );
                 }
             } catch (Exception e) {

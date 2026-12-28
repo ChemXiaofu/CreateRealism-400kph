@@ -106,10 +106,12 @@ public class ETCS {
     private boolean cbtcMenuOpen = false;
     private int cbtcMenuIndex = 0;
     private boolean cbtcMarginEditing = false;
+    /** Ahead track schematic last received from the server (CBTC strip under the DMI). */
+    private RouteSchematic cachedSchematic = RouteSchematic.empty();
     private boolean cbtcMarginEditFromAuto = false;
     private boolean cbtcMarginTouched = false;
     private double cbtcMarginDraft = 0;
-    private static final int CBTC_MENU_ROWS = 3;
+    private static final int CBTC_MENU_ROWS = 4;
     private static final int ROUTE_MENU_ITEMS = 3;
     private static final int ROUTE_SETTINGS_ROWS = 14;
     // Settings page geometry, in DMI texture units. Rendering and mouse hit-testing share
@@ -527,7 +529,7 @@ public class ETCS {
         long dayTime = mc.level != null ? mc.level.getDayTime() : 0L;
         Cbtc.render(graphics, xPos, yPos, actualSpeed, limit, deadReckoned(distanceToSignal),
                 destination, cachedNextStation, dayTime, routeSettingsOpen || cbtcMenuOpen,
-                isCbtcAtoEnabled());
+                isCbtcAtoEnabled(), isCbtcShowSchematicEnabled(), cachedSchematic);
     }
 
     /**
@@ -570,7 +572,7 @@ public class ETCS {
         double effectiveMargin = MovingBlock.marginFor(train);
         double autoMargin = MovingBlock.autoMargin(train);
         Cbtc.renderMenu(graphics, Minecraft.getInstance().font, xPos, yPos, movingBlock,
-                effectiveMargin, marginAuto, autoMargin, cbtcMenuIndex,
+                effectiveMargin, marginAuto, autoMargin, isCbtcShowSchematicEnabled(), cbtcMenuIndex,
                 cbtcMarginEditing, cbtcMarginDraft);
     }
 
@@ -1388,6 +1390,12 @@ public class ETCS {
         return settings == null || settings.cbtcMovingBlock;
     }
 
+    /** True when the ahead track schematic strip under the CBTC DMI is enabled (default off). */
+    public boolean isCbtcShowSchematicEnabled() {
+        TrainSettings settings = currentTrainSettings();
+        return settings != null && settings.cbtcShowSchematic;
+    }
+
     // ------------------------------------------------------------------ CBTC settings menu
 
     public boolean isCbtcMenuOpen() {
@@ -1451,6 +1459,13 @@ public class ETCS {
                         : Math.max(Math.round(current.cbtcMarginM), Math.round(MovingBlock.minimumMargin(train)));
                 cbtcMarginTouched = false;
                 cbtcMarginEditing = true;
+            }
+            case 2 -> {
+                TrainSettings current = currentTrainSettings();
+                if (current == null) return;
+                TrainSettings updated = current.copy();
+                updated.cbtcShowSchematic = !updated.cbtcShowSchematic;
+                saveTrainSettings(updated);
             }
             default -> closeCbtcMenu();
         }
@@ -2299,6 +2314,16 @@ public class ETCS {
         MinecraftServer server = level.getServer();
         if (server == null) return;
 
+        // Ahead track schematic only exists for CBTC with the display option enabled; it is
+        // built fresh at sync rate from the server's authoritative route/train state.
+        RouteSchematic schematic = RouteSchematic.empty();
+        if (activeStmMode() == StmMode.CBTC && isCbtcShowSchematicEnabled()) {
+            RouteGuidance schematicGuidance = RouteGuidanceManager.getForTrain(train);
+            if (schematicGuidance != null && !schematicGuidance.valid) schematicGuidance = null;
+            schematic = RouteSchematic.build(train, schematicGuidance, backward,
+                    isCbtcMovingBlockEnabled());
+        }
+
         // Create and send the sync packet, including new-route sound flag
         ETCSSyncPacket packet = new ETCSSyncPacket(
                 train.id,
@@ -2322,7 +2347,8 @@ public class ETCS {
                 cachedTurn2Dir.toByte(),
                 cachedTurn2Distance,
                 cachedNextStation,
-                Math.abs(train.speed * 20.0 * 3.6)
+                Math.abs(train.speed * 20.0 * 3.6),
+                schematic
         );
 
         // Send to all players
@@ -2336,7 +2362,8 @@ public class ETCS {
                                   boolean curveIsDropping, List<SpeedLimit> speedLimits, int zoom,
                                   boolean newRouteSound, double distanceToBrakingPoint, boolean toUpdate,
                                   double distToDestination, boolean destBehind, byte turnDir, double turnDistance,
-                                  byte turn2Dir, double turn2Distance, String nextStationName, double actualSpeedKmh) {
+                                  byte turn2Dir, double turn2Distance, String nextStationName, double actualSpeedKmh,
+                                  RouteSchematic schematic) {
         this.distanceToSignal = distanceToSignal;
         this.speedLimit = speedLimit;
         this.needleRotationDegrees = needleRotation;
@@ -2377,6 +2404,7 @@ public class ETCS {
         this.cachedTurn2Dir = RouteTurnFinder.TurnDir.fromByte(turn2Dir);
         this.cachedTurn2Distance = turn2Distance;
         this.cachedNextStation = nextStationName == null ? "" : nextStationName;
+        this.cachedSchematic = schematic == null ? RouteSchematic.empty() : schematic;
         this.lastUpdateTime = System.currentTimeMillis();
         // Clear the sync flag since we just received fresh data
         this.needsSync = false;
