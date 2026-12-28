@@ -22,10 +22,10 @@ import java.util.Map;
  * that path. The caller then uses the travelled distance as the stop target, so the braking
  * curve closes to zero at the guard point instead of at a fixed block boundary.
  * <p>
- * The margin is at least one carriage length of the driving train (measured from the train's
+ * The margin is at least two carriage lengths of the driving train (measured from the train's
  * own total along-track length per carriage). If that cannot be measured, the fixed fallback
  * carriage length is used. A manual value configured in the CBTC settings menu can only raise
- * the margin, never lower it below the one-carriage minimum.
+ * the margin, never lower it below the two-carriage minimum.
  */
 public final class MovingBlock {
     private MovingBlock() {}
@@ -33,7 +33,7 @@ public final class MovingBlock {
     /** Fallback guard distance (a typical carriage length) when nothing can be measured. */
     public static final double FALLBACK_MARGIN_M = 25.0;
     /** Automatic safety margin, in carriage lengths. Also the hard lower bound for manual values. */
-    public static final double MIN_MARGIN_FACTOR = 1.0;
+    public static final double MIN_MARGIN_FACTOR = 2.0;
     /** Manual margin limits, in metres. Zero means "automatic". */
     public static final double MAX_MARGIN_M = 200.0;
 
@@ -51,7 +51,7 @@ public final class MovingBlock {
     }
 
     /**
-     * Effective safety margin for the given train in metres: at least one carriage length;
+     * Effective safety margin for the given train in metres: at least two carriage lengths;
      * a manually configured value only applies when it is larger than that minimum.
      */
     public static double marginFor(Train train) {

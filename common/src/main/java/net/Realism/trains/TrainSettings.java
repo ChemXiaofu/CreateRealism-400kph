@@ -24,7 +24,7 @@ public class TrainSettings {
     public boolean atoEnabled = false;
     /** CBTC block system: true = moving block (移动闭塞), false = quasi-moving block (准移动闭塞). */
     public boolean cbtcMovingBlock = true;
-    /** CBTC moving-block safety margin in metres; 0 = automatic (1 carriage length). */
+    /** CBTC moving-block safety margin in metres; 0 = automatic (2 carriage lengths). */
     public double cbtcMarginM = 0.0;
     /** Show the ahead track schematic strip under the CBTC DMI (off by default). */
     public boolean cbtcShowSchematic = false;
