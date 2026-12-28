@@ -508,9 +508,9 @@ public class ETCS {
         double limit = Cbtc.clampLimit(speedLimit);
         double recommended = Cbtc.recommendedSpeed(limit);
 
-        // Overspeed above the recommended speed raises the same warning tone as ETCS; the mod
-        // never applies the brakes itself.
-        if (actualSpeed > recommended) {
+        // CBTC overspeed warning tone starts only above the permitted speed limit (not above the
+        // recommended speed); the mod never applies the brakes itself.
+        if (actualSpeed > limit) {
             startWarningLoop();
         } else {
             stopWarningLoop();
