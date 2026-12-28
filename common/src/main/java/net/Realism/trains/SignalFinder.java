@@ -105,10 +105,9 @@ public class SignalFinder {
         MutableObject<Pair<SignalBoundary, Boolean>> trackingCrossSignal = new MutableObject<>(null);
         Map<UUID, Pair<SignalBoundary, Boolean>> chainedGroups = new HashMap<>();
 
-        TravellingPoint.SteerDirection steerDirection = TravellingPoint.SteerDirection.NONE;
-        if (train.manualSteer != null) {
-            steerDirection = train.manualSteer;
-        }
+        TravellingPoint.SteerDirection steerDirection = train.manualSteer != null
+                ? train.manualSteer
+                : TravellingPoint.SteerDirection.NONE;
         final TravellingPoint.ITrackSelector fallbackSelector = scout.steer(steerDirection, new Vec3(0, 1, 0));
 
         // Follow the player's route to the destination when one is set, otherwise go straight.
