@@ -24,7 +24,7 @@ public class TrainSettings {
     public boolean atoEnabled = false;
     /** CBTC block system: true = moving block (移动闭塞), false = quasi-moving block (准移动闭塞). */
     public boolean cbtcMovingBlock = true;
-    /** CBTC moving-block safety margin in metres; 0 = automatic (one carriage length). */
+    /** CBTC moving-block safety margin in metres; 0 = automatic (2.5 carriage lengths). */
     public double cbtcMarginM = 0.0;
 
     public double customAcceleration = 1.0;

@@ -1443,7 +1443,7 @@ public class ETCS {
         }
     }
 
-    /** Commits a margin edit: zero means automatic (1.5 carriage lengths), never below that minimum. */
+    /** Commits a margin edit: zero means automatic (2.5 carriage lengths), never below that minimum. */
     private void commitCbtcMarginEdit() {
         if (!cbtcMarginEditing) return;
         cbtcMarginEditing = false;

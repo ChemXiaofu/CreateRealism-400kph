@@ -101,7 +101,6 @@ public class SignalFinder {
         MutableDouble crossSignalDistanceTracker = new MutableDouble(-1);
         // Store the actual signal boundary and primary flag instead of just the ID
         MutableObject<Pair<SignalBoundary, Boolean>> trackingCrossSignal = new MutableObject<>(null);
-        Map<UUID, Pair<SignalBoundary, Boolean>> chainedGroups = new HashMap<>();
 
         TravellingPoint.SteerDirection steerDirection = train.manualSteer != null
                 ? train.manualSteer
@@ -170,14 +169,12 @@ public class SignalFinder {
                             // Store the signal boundary object itself along with primary flag
                             trackingCrossSignal.setValue(Pair.of(signal, primary));
                             crossSignalDistanceTracker.setValue(distance);
-                            chainedGroups.put(entering, Pair.of(signal, primary));
                         }
                         if (occupied) {
                             result.addSignal(signal, distance, primary, occupied, crossSignal, entering);
                             return !crossSignal; // Stop at blocked entry signal
                         }
                     } else if (crossSignalTracked) {
-                        chainedGroups.put(entering, Pair.of(signal, primary));
                         if (occupied) {
                             // Use the stored cross signal when adding to result
                             Pair<SignalBoundary, Boolean> crossSignalPair = trackingCrossSignal.getValue();
