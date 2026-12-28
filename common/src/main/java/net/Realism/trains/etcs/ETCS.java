@@ -219,15 +219,18 @@ public class ETCS {
         // shrink the LZB scan range (otherwise the target only appears once the train is
         // already within 4000/zoom metres, e.g. 2 km at zoom 2).
         StmMode activeMode = activeStmMode();
+        boolean cbtcMode = activeMode == StmMode.CBTC;
         // CBTC moving block: stop targets follow other trains instead of fixed block boundaries.
-        boolean cbtcMovingBlock = activeMode == StmMode.CBTC && isCbtcMovingBlockEnabled();
+        boolean cbtcMovingBlock = cbtcMode && isCbtcMovingBlockEnabled();
         double scanRange = 4000.0 / zoom;
         if (activeMode.isPzbLzb()) {
             scanRange = Math.max(scanRange, Lzb.MAX_DISTANCE_M);
         }
+        // CBTC keeps red signals within 5 m as stop targets (quasi-moving block depends on
+        // them; dropping the target there made ATO run through the signal).
         SignalScanResult s = guidance != null
-                ? SignalFinder.scanAheadForSignals(train, scanRange, backward, guidance, cbtcMovingBlock)
-                : SignalFinder.scanAheadForSignals(train, scanRange, backward, null, cbtcMovingBlock);
+                ? SignalFinder.scanAheadForSignals(train, scanRange, backward, guidance, cbtcMovingBlock, cbtcMode)
+                : SignalFinder.scanAheadForSignals(train, scanRange, backward, null, cbtcMovingBlock, cbtcMode);
 
         // Logic to decide whether to use previous scan result
         if (previousSignalScanResult != null) {

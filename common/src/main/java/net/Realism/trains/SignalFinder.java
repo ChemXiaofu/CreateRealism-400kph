@@ -64,6 +64,22 @@ public class SignalFinder {
      */
     public static SignalScanResult scanAheadForSignals(Train train, double maxDistance, boolean isMovingBackward,
                                                        RouteGuidance guidance, boolean movingBlock) {
+        return scanAheadForSignals(train, maxDistance, isMovingBackward, guidance, movingBlock, false);
+    }
+
+    /**
+     * Same scan with the near-signal skip controlled by the caller. The legacy scan ignores
+     * signals closer than 5 m once the train is faster than 0.2 blocks/tick, so a driver passing
+     * a red signal at speed does not get a zero target in the last metres. That rule must stay
+     * off in CBTC: the stop target is the red signal itself in quasi-moving block, and dropping
+     * it at 5 m makes the scan jump to the next target (or the end of the track) while the train
+     * is still moving faster than 0.2 blocks/tick - ATO then loses its target and drives through
+     * the signal. Keeping the signal lets the ATO braking cap bring the train to a stop just
+     * before it.
+     */
+    public static SignalScanResult scanAheadForSignals(Train train, double maxDistance, boolean isMovingBackward,
+                                                       RouteGuidance guidance, boolean movingBlock,
+                                                       boolean cbtc) {
         SignalScanResult result = new SignalScanResult();
 
         if (train.graph == null)
@@ -141,9 +157,9 @@ public class SignalFinder {
                     if (!(bond instanceof SignalBoundary signal))
                         return false;
 
-                    // Skip non-signal points
-
-                    if (train.speed > 0.2 && distance < 5) {
+                    // Skip signals the train is already right on top of, except in CBTC where
+                    // the signal itself is the stop target in quasi-moving block.
+                    if (!cbtc && train.speed > 0.2 && distance < 5) {
                         return false;
                     }
 
