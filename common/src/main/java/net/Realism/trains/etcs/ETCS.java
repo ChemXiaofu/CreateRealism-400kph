@@ -529,7 +529,21 @@ public class ETCS {
         long dayTime = mc.level != null ? mc.level.getDayTime() : 0L;
         Cbtc.render(graphics, xPos, yPos, actualSpeed, limit, deadReckoned(distanceToSignal),
                 destination, cachedNextStation, dayTime, routeSettingsOpen || cbtcMenuOpen,
-                isCbtcAtoEnabled(), isCbtcShowSchematicEnabled(), cachedSchematic);
+                isCbtcAtoEnabled(), isCbtcShowSchematicEnabled(), cachedSchematic,
+                shortestStoppingDistanceM(actualSpeed));
+    }
+
+    /**
+     * Shortest distance (metres) the train still needs to stop from the given speed: full
+     * emergency braking at the same maximum deceleration the ETCS/CBTC braking curve assumes
+     * ({@code acceleration() * 2 * 400}). Drawn as the safe-stop light band on the schematic.
+     */
+    private double shortestStoppingDistanceM(double speedKmh) {
+        if (train == null) return Double.NaN;
+        double deceleration = train.acceleration() * 2.0 * 400.0;
+        if (!(deceleration > 0.0)) return Double.NaN;
+        double speedMs = Math.max(0.0, speedKmh) / 3.6;
+        return speedMs * speedMs / (2.0 * deceleration);
     }
 
     /**
@@ -2346,7 +2360,7 @@ public class ETCS {
             RouteGuidance schematicGuidance = RouteGuidanceManager.getForTrain(train);
             if (schematicGuidance != null && !schematicGuidance.valid) schematicGuidance = null;
             schematic = RouteSchematic.build(train, schematicGuidance, backward,
-                    isCbtcMovingBlockEnabled(), distanceToSignal);
+                    isCbtcMovingBlockEnabled());
         }
 
         // Create and send the sync packet, including new-route sound flag

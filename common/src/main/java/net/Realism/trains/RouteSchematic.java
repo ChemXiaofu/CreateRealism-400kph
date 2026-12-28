@@ -107,13 +107,6 @@ public class RouteSchematic {
     public List<TrainMark> trains = new ArrayList<>();
     /** Moving-block guard point distance; NaN when there is no train ahead or not in moving block. */
     public double guardDistance = Double.NaN;
-    /**
-     * Safe-stop target distance reported by the ATP scan (guard point before a preceding train in
-     * moving block, a red signal, the destination station or the end of the track — whichever is
-     * closest). NaN when there is no stop target within {@link #RANGE_M}. Drawn as the safe-stop
-     * light band on the schematic.
-     */
-    public double stopDistance = Double.NaN;
     public boolean valid = false;
 
     private RouteSchematic() {}
@@ -125,7 +118,6 @@ public class RouteSchematic {
     public void write(FriendlyByteBuf buf) {
         buf.writeBoolean(valid);
         buf.writeFloat((float) guardDistance);
-        buf.writeFloat((float) stopDistance);
         buf.writeInt(signals.size());
         for (SignalMark s : signals) {
             buf.writeFloat((float) s.distance);
@@ -150,7 +142,6 @@ public class RouteSchematic {
         RouteSchematic out = new RouteSchematic();
         out.valid = buf.readBoolean();
         out.guardDistance = buf.readFloat();
-        out.stopDistance = buf.readFloat();
         int signalCount = Math.max(0, Math.min(MAX_SIGNALS, buf.readInt()));
         for (int i = 0; i < signalCount; i++) {
             float distance = buf.readFloat();
@@ -228,12 +219,9 @@ public class RouteSchematic {
     }
 
     public static RouteSchematic build(Train train, RouteGuidance guidance, boolean backward,
-                                       boolean movingBlock, double atpStopDistance) {
+                                       boolean movingBlock) {
         RouteSchematic result = new RouteSchematic();
         result.valid = true;
-        if (Double.isFinite(atpStopDistance) && atpStopDistance >= 0.0 && atpStopDistance <= RANGE_M) {
-            result.stopDistance = atpStopDistance;
-        }
         if (train == null || train.graph == null || train.carriages == null || train.carriages.isEmpty()) {
             return result;
         }

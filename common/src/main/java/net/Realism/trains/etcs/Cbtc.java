@@ -121,11 +121,13 @@ public final class Cbtc {
      * @param dayTimeTicks    world day time in ticks (for 23区 clock)
      * @param overlayOpen     true while a menu overlay covers the screen (hides messages)
      * @param atoEnabled      whether CBTC ATO automatic train operation is engaged
+     * @param shortestStopM   shortest stopping distance (m) at the current speed, for the band
      */
     public static void render(GuiGraphics graphics, int xPos, int yPos, double actualSpeedKmh,
                               double limitKmh, double targetDistanceM, String destination,
                               String nextStation, long dayTimeTicks, boolean overlayOpen,
-                              boolean atoEnabled, boolean showSchematic, RouteSchematic schematic) {
+                              boolean atoEnabled, boolean showSchematic, RouteSchematic schematic,
+                              double shortestStopM) {
         Font font = net.minecraft.client.Minecraft.getInstance().font;
         double limit = clampLimit(limitKmh);
         double recommended = recommendedSpeed(limit);
@@ -143,7 +145,7 @@ public final class Cbtc {
             renderMessageWindow(graphics, font, xPos, yPos);
         }
         if (showSchematic) {
-            renderSchematic(graphics, xPos, yPos, schematic);
+            renderSchematic(graphics, xPos, yPos, schematic, shortestStopM);
         }
     }
 
@@ -412,9 +414,9 @@ public final class Cbtc {
     private static final int SCH_TRAIN_FILL = 0xFFF2B01E;
     private static final int SCH_TRAIN_EDGE = 0xFFFFDC78;
     private static final int SCH_GUARD = 0xFFE84A50;
-    /** Translucent green glow along the route from our train to the ATP safe-stop target. */
+    /** Translucent green glow along the route covering the shortest stopping distance at the current speed. */
     private static final int SCH_STOP_BAND = 0x592BD889;
-    /** Bright end bar marking where the safe-stop band ends (stop target within range). */
+    /** Bright end bar marking where the safe-stop band ends (stopping point within range). */
     private static final int SCH_STOP_CAP = 0xFF6BF0A8;
     /** Length over which the band fades out when the range ends without a stop target. */
     private static final float SCH_STOP_FADE = 26f;
@@ -492,7 +494,8 @@ public final class Cbtc {
     /**
      * Fills a translucent band along the planned route lane between local x0 and x1. The band
      * follows the same fork curve as the track so it stays centred on the route. With a positive
-     * {@code fadeLen} the last {@code fadeLen} pixels fade to transparent.
+     * {@code fadeLen} the last {@code fadeLen} pixels fade to transparent. Used for the CBTC
+     * safe-stop light band (shortest stopping distance at the current speed).
      */
     private static void schStopBand(GuiGraphics g, int ox, int oy, float x0, float x1,
                                     float fadeLen, RouteSchematic.ForkMark activeFork) {
@@ -535,10 +538,12 @@ public final class Cbtc {
      * Draws the ahead-track schematic strip below the CBTC screen: own train at the left, bright
      * planned route, dim side branches at turnouts, signal lamps (brass = diamond), preceding
      * trains as amber carriage rectangles at their true positions, and the red inverted triangle
-     * marking the moving-block guard point behind the nearest preceding train. No distance text.
+     * marking the moving-block guard point behind the nearest preceding train and the green
+     * safe-stop band spanning the shortest stopping distance needed at the current speed. No
+     * distance text.
      */
     private static void renderSchematic(GuiGraphics graphics, int xPos, int yPos,
-                                        RouteSchematic schematic) {
+                                        RouteSchematic schematic, double shortestStopM) {
         int ox = xPos;
         int oy = yPos + SCHEMATIC_Y;
         graphics.fill(ox, oy, ox + 536, oy + SCHEMATIC_HEIGHT, SCH_BG);
@@ -553,17 +558,19 @@ public final class Cbtc {
             }
         }
 
-        // 0) safe-stop light band: green glow from our train to the ATP stop target (guard
-        // point / red signal / destination / track end); fades out when the range ends first.
-        boolean stopKnown = !Double.isNaN(schematic.stopDistance)
-                && schematic.stopDistance >= 0.0 && schematic.stopDistance <= SCHEMATIC_RANGE_M;
-        float bandEnd = stopKnown ? schematicX(schematic.stopDistance) : SCHEMATIC_X1;
-        schStopBand(graphics, ox, oy, SCHEMATIC_X0, bandEnd,
-                stopKnown ? 0f : SCH_STOP_FADE, activeFork);
-        if (stopKnown && bandEnd > SCHEMATIC_X0 + 0.5f) {
-            int cx = Math.round(ox + bandEnd);
-            int cy = Math.round(oy + routeLaneY(bandEnd, activeFork));
-            graphics.fill(cx - 1, cy - 6, cx + 1, cy + 7, SCH_STOP_CAP);
+        // 0) safe-stop light band: green glow from our train covering the shortest braking
+        // distance needed at the current speed. Ends with a bright bar at the stopping point,
+        // or runs to the end of the strip and fades out when that distance exceeds the range.
+        if (Double.isFinite(shortestStopM) && shortestStopM >= 0.0) {
+            boolean stopInRange = shortestStopM <= SCHEMATIC_RANGE_M;
+            float bandEnd = stopInRange ? schematicX(shortestStopM) : SCHEMATIC_X1;
+            schStopBand(graphics, ox, oy, SCHEMATIC_X0, bandEnd,
+                    stopInRange ? 0f : SCH_STOP_FADE, activeFork);
+            if (stopInRange && bandEnd > SCHEMATIC_X0 + 0.5f) {
+                int cx = Math.round(ox + bandEnd);
+                int cy = Math.round(oy + routeLaneY(bandEnd, activeFork));
+                graphics.fill(cx - 1, cy - 6, cx + 1, cy + 7, SCH_STOP_CAP);
+            }
         }
 
         // 1) dim branches / unused directions
