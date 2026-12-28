@@ -158,8 +158,8 @@ public class SignalFinder {
                     boolean primary = entering.equals(signal.groups.getFirst());
                     boolean crossSignal = signal.types.get(primary) == SignalType.CROSS_SIGNAL;
                     boolean occupied = movingBlock
-                            ? isOccupiedForMovingBlock(train, signal, nodes.getSecond(), entering,
-                                    signalEdgeGroup, guidance, isMovingBackward)
+                            ? isOccupiedForMovingBlock(train, signal, nodes, entering,
+                                    signalEdgeGroup, guidance, steerDirection)
                             : isOccupiedForScan(train, signalEdgeGroup,
                                     signal.isForcedRed(nodes.getSecond()), guidance);
 
@@ -235,22 +235,22 @@ public class SignalFinder {
      * <ul>
      *   <li>manually forced-red signals;</li>
      *   <li>a brass (cross) signal that must keep fixed-block protection: it guards a diamond
-     *       crossing (its signal group intersects another group on the track graph), or it
-     *       guards a single-line / crossover section in which another train is stopped
-     *       (direction unknown) or running the opposite way;</li>
+     *       crossing (its signal group intersects another group on the track graph), or another
+     *       train ahead on the planned route is stopped or moving towards the signal;</li>
      *   <li>a reservation held by another train on this or a conflicting (intersecting) block,
      *       which keeps junction route locking intact.</li>
      * </ul>
      */
-    private static boolean isOccupiedForMovingBlock(Train train, SignalBoundary signal, TrackNode approachNode,
+    private static boolean isOccupiedForMovingBlock(Train train, SignalBoundary signal, Couple<TrackNode> nodes,
                                                     UUID groupId, SignalEdgeGroup group,
-                                                    RouteGuidance guidance, boolean movingBackward) {
+                                                    RouteGuidance guidance,
+                                                    TravellingPoint.SteerDirection steerDirection) {
         if (group == null || groupId == null) return false;
-        boolean forcedRed = signal.isForcedRed(approachNode);
+        boolean forcedRed = signal.isForcedRed(nodes.getSecond());
         if (forcedRed) return true;
         boolean primary = groupId.equals(signal.groups.getFirst());
         if (signal.types.get(primary) == SignalType.CROSS_SIGNAL
-                && crossSignalRequiresFixedBlock(train, group, movingBackward)) {
+                && crossSignalRequiresFixedBlock(train, signal, group, nodes, guidance, steerDirection)) {
             // Fall back to the fixed-block occupancy test, which also honours the chained
             // signals behind a brass signal and blocks occupied by other trains.
             return isOccupiedForScan(train, group, forcedRed, guidance);
@@ -264,6 +264,13 @@ public class SignalFinder {
         return false;
     }
 
+    /** How far beyond a brass signal the route is probed for trains ahead. */
+    private static final double BRASS_PROBE_MAX_M = 2000.0;
+    /** Speed below which a train counts as stopped (its travel direction is unknown). */
+    private static final double BRASS_SPEED_EPS = 0.01;
+    /** Tolerance when comparing the front and rear distances along the route. */
+    private static final double BRASS_DIST_EPS_M = 0.05;
+
     /**
      * Whether a brass (cross) signal has to be treated as fixed-block boundary instead of
      * granting moving-block separation:
@@ -273,56 +280,181 @@ public class SignalFinder {
      *       A crossing train may come from a direction the moving-block headway does not track,
      *       so fixed block always applies here.</li>
      *   <li><b>Single crossover / single line (单渡线、单线)</b> - no group intersection, so the
-     *       brass signal protects a plain junction or single-track section. If another train in
-     *       the guarded block is stopped (direction unknown) or moving the opposite way, fixed
-     *       block applies; only when every other train there is clearly moving the same way as
-     *       this train does moving block take over and trail it.</li>
+     *       brass signal protects a plain junction or single-track section. Only the trains
+     *       actually on our planned route beyond the signal matter (branches reached through the
+     *       junction do not). Their direction is read from the route distance to the signal:
+     *       the front end further from the signal than the rear means the train is moving away
+     *       (same direction); a front end closer to the signal (or a stopped train) means it is
+     *       coming towards us, and fixed block applies.</li>
      * </ul>
      */
-    private static boolean crossSignalRequiresFixedBlock(Train train, SignalEdgeGroup group,
-                                                          boolean movingBackward) {
+    private static boolean crossSignalRequiresFixedBlock(Train train, SignalBoundary signal,
+                                                          SignalEdgeGroup group, Couple<TrackNode> nodes,
+                                                          RouteGuidance guidance,
+                                                          TravellingPoint.SteerDirection steerDirection) {
         if (group == null) return false;
         if (group.intersecting != null && !group.intersecting.isEmpty()) return true;
         for (SignalEdgeGroup other : group.intersectingResolved) {
             if (other != null && other != group) return true;
         }
-        for (Train other : group.trains) {
-            if (other == null || other == train) continue;
-            if (!isMovingSameDirection(train, other, movingBackward)) return true;
+        return conflictingTrainOnRoute(train, signal, nodes, guidance, steerDirection);
+    }
+
+    /**
+     * Probes the planned route forward from the signal (up to the next signal boundary or the
+     * destination) and reports whether any other train on that route is stopped or moving
+     * towards the signal.
+     * <p>
+     * Direction is not derived from 3D heading vectors. Each train has a front and a rear end;
+     * with Create's speed sign, a positive speed leads with the first carriage's leading point,
+     * a negative speed with the last carriage's trailing point (tail first). The distance from
+     * the signal to both ends is measured along the route: front farther than rear means the
+     * train moves away from the signal (same direction), otherwise it is stopped or approaching.
+     * A train with only one end on the route (fouling it) is treated conservatively as blocking.
+     */
+    private static boolean conflictingTrainOnRoute(Train train, SignalBoundary signal, Couple<TrackNode> nodes,
+                                                   RouteGuidance guidance,
+                                                   TravellingPoint.SteerDirection steerDirection) {
+        if (train == null || train.graph == null || nodes == null) return false;
+        TrackNode near = nodes.getFirst();
+        TrackNode far = nodes.getSecond();
+        if (near == null || far == null) return false;
+        TrackGraph graph = train.graph;
+        Map<TrackNode, TrackEdge> fromNear = graph.getConnectionsFrom(near);
+        TrackEdge firstEdge = fromNear == null ? null : fromNear.get(far);
+        if (firstEdge == null) return false;
+        double firstLength = firstEdge.getLength();
+        if (!(firstLength > 0)) return false;
+        double signalCoord = Math.max(0.0, Math.min(firstLength, signal.getLocationOn(firstEdge)));
+
+        List<TrackEdge> routeEdges = new ArrayList<>();
+        routeEdges.add(firstEdge);
+
+        TravellingPoint probe = new TravellingPoint();
+        probe.node1 = near;
+        probe.node2 = far;
+        probe.edge = firstEdge;
+        probe.position = signalCoord;
+
+        TravellingPoint.ITrackSelector fallback = probe.steer(steerDirection, new Vec3(0, 1, 0));
+        List<Couple<TrackNode>> remaining = remainingPath(guidance, near, far);
+        TravellingPoint.ITrackSelector base = remaining.isEmpty() ? fallback : followPath(remaining, fallback);
+        TravellingPoint.ITrackSelector recording = (g, pair) -> {
+            Map.Entry<TrackNode, TrackEdge> chosen = base.apply(g, pair);
+            if (chosen != null && chosen.getValue() != null) routeEdges.add(chosen.getValue());
+            return chosen;
+        };
+
+        double probed = Math.abs(probe.travel(graph, BRASS_PROBE_MAX_M, recording,
+                (distance, couple) -> {
+                    if (couple.getFirst() == signal && Math.abs(distance) < 0.5) return false;
+                    TrackEdgePoint bond = couple.getFirst();
+                    if (bond instanceof SignalBoundary) return true;
+                    return bond instanceof GlobalStation station && guidance != null
+                            && station.id != null && station.id.equals(guidance.resolvedStationId)
+                            && station.canApproachFrom(couple.getSecond().getSecond());
+                },
+                (distance, edge) -> {}));
+
+        double[] offsets = new double[routeEdges.size()];
+        double acc = 0.0;
+        for (int i = 0; i < routeEdges.size(); i++) {
+            offsets[i] = acc;
+            TrackEdge edge = routeEdges.get(i);
+            double start = i == 0 ? signalCoord : 0.0;
+            acc += Math.max(0.0, edge.getLength() - start);
+        }
+
+        for (Train other : Create.RAILWAYS.trains.values()) {
+            if (other == null || other == train || other.graph != graph) continue;
+            if (other.carriages == null || other.carriages.isEmpty()) continue;
+            TravellingPoint[] ends = extremePoints(other);
+            if (ends == null) continue;
+            double frontDist = distanceAlongRoute(graph, routeEdges, offsets, signalCoord, ends[0], probed);
+            double rearDist = distanceAlongRoute(graph, routeEdges, offsets, signalCoord, ends[1], probed);
+            if (Double.isNaN(frontDist) && Double.isNaN(rearDist)) continue; // elsewhere on the network
+            if (Double.isNaN(frontDist) || Double.isNaN(rearDist)) return true; // partially fouling the route
+            if (Math.abs(other.speed) < BRASS_SPEED_EPS) return true; // stopped: direction unknown
+            if (frontDist <= rearDist + BRASS_DIST_EPS_M) return true; // heading towards the signal
         }
         return false;
     }
 
     /**
-     * True when the other train is clearly moving along the same direction as this train's scan.
-     * A stopped train (direction unknown) or one heading the other way returns false.
+     * Front and rear endpoints of a train: with Create's speed sign, a train driving forwards
+     * (speed &gt; 0) leads with its first carriage's leading point, a reversing one (speed &lt; 0)
+     * leads with the last carriage's trailing point (tail first).
      */
-    private static boolean isMovingSameDirection(Train self, Train other, boolean movingBackward) {
-        if (other.speed == 0.0 || Math.abs(other.speed) < 0.01) return false;
-        Vec3 selfHeading = trainHeading(self, movingBackward);
-        Vec3 otherHeading = trainHeading(other, other.speed < 0);
-        if (selfHeading == null || otherHeading == null) return false;
-        return selfHeading.dot(otherHeading) > 0.0;
-    }
-
-    /** Unit direction vector of the train's orientation, optionally reversed for backward travel. */
-    private static Vec3 trainHeading(Train train, boolean reversed) {
+    private static TravellingPoint[] extremePoints(Train train) {
         try {
-            if (train == null || train.carriages == null || train.carriages.isEmpty()
-                    || train.graph == null) {
-                return null;
-            }
             Carriage first = train.carriages.get(0);
-            TravellingPoint lead = first.getLeadingPoint();
-            TravellingPoint trail = first.getTrailingPoint();
-            if (lead == null || trail == null) return null;
-            Vec3 heading = lead.getPosition(train.graph).subtract(trail.getPosition(train.graph));
-            if (heading.lengthSqr() < 1e-6) return null;
-            heading = heading.normalize();
-            return reversed ? heading.scale(-1.0) : heading;
+            Carriage last = train.carriages.get(train.carriages.size() - 1);
+            TravellingPoint firstLead = first.getLeadingPoint();
+            TravellingPoint lastTrail = last.getTrailingPoint();
+            if (firstLead == null || lastTrail == null) return null;
+            return train.speed < 0
+                    ? new TravellingPoint[]{lastTrail, firstLead}
+                    : new TravellingPoint[]{firstLead, lastTrail};
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /** Route suffix that still lies ahead of the edge {@code near -> far} on the planned path. */
+    private static List<Couple<TrackNode>> remainingPath(RouteGuidance guidance, TrackNode near, TrackNode far) {
+        List<Couple<TrackNode>> rest = new ArrayList<>();
+        if (guidance == null || guidance.path == null) return rest;
+        List<Couple<TrackNode>> path = guidance.path;
+        for (int i = 0; i < path.size(); i++) {
+            Couple<TrackNode> step = path.get(i);
+            if (step != null && sameNode(step.getFirst(), near) && sameNode(step.getSecond(), far)) {
+                for (int j = i + 1; j < path.size(); j++) rest.add(path.get(j));
+                return rest;
+            }
+        }
+        return rest;
+    }
+
+    private static boolean sameNode(TrackNode a, TrackNode b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return a.getNetId() == b.getNetId() && Objects.equals(a.getLocation(), b.getLocation());
+    }
+
+    /**
+     * Distance along the probed route from the signal to the given travelling point, or NaN when
+     * the point is not on the probed route within the reached distance (behind the signal or
+     * beyond the next signal boundary).
+     */
+    private static double distanceAlongRoute(TrackGraph graph, List<TrackEdge> routeEdges, double[] offsets,
+                                             double signalCoord, TravellingPoint point, double probed) {
+        if (point == null || point.edge == null) return Double.NaN;
+        for (int i = 0; i < routeEdges.size(); i++) {
+            TrackEdge edge = routeEdges.get(i);
+            double length = edge.getLength();
+            double coord;
+            if (point.edge == edge) {
+                coord = point.position;
+            } else if (point.edge == reverseEdge(graph, edge)) {
+                coord = length - point.position;
+            } else {
+                continue;
+            }
+            coord = Math.max(0.0, Math.min(length, coord));
+            double start = i == 0 ? signalCoord : 0.0;
+            if (coord < start - BRASS_DIST_EPS_M) return Double.NaN; // behind the signal
+            double dist = offsets[i] + Math.max(0.0, coord - start);
+            if (dist > probed + BRASS_DIST_EPS_M) continue;
+            return dist;
+        }
+        return Double.NaN;
+    }
+
+    private static TrackEdge reverseEdge(TrackGraph graph, TrackEdge edge) {
+        if (graph == null || edge == null || edge.node1 == null || edge.node2 == null) return null;
+        Map<TrackNode, TrackEdge> from = graph.getConnectionsFrom(edge.node2);
+        TrackEdge reverse = from == null ? null : from.get(edge.node1);
+        return reverse == edge ? null : reverse;
     }
 
     /**
