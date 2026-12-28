@@ -193,9 +193,17 @@ public class SignalFinder {
                     // Process junctions (no special handling needed - going straight)
                 });
         double actualMaxDistance = Math.abs(maxDistance);
-        if (Math.abs(distanceTraveled) < actualMaxDistance - 0.1){
+        double stopDistance = Math.abs(distanceTraveled);
+        if (movingBlock && scout instanceof MovingBlock.Scout movingScout) {
+            // The travel stops at the edge where the other train was found; when its guard point
+            // lies on an earlier edge, the true distance to the guard is shorter than the
+            // distance to that edge's start and has to be used as the stop target.
+            double guard = movingScout.guardDistance();
+            if (!Double.isNaN(guard)) stopDistance = Math.min(stopDistance, guard);
+        }
+        if (stopDistance < actualMaxDistance - 0.1){
             // Track ended before maxDistance - add artificial red signal at track end
-            result.endOfTrack(Math.abs(distanceTraveled));
+            result.endOfTrack(stopDistance);
         }
 
         return result;

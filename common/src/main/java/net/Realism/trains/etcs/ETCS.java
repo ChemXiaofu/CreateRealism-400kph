@@ -1355,9 +1355,13 @@ public class ETCS {
             return;
         }
         // ATO holds the CBTC recommended speed (limit - 5 km/h) along the transmitted
-        // braking curve; the curve already closes to zero for a stop target.
+        // braking curve, and additionally caps it at the speed its own braking can still stop
+        // from before the stop target. The transmitted curve is the ETCS supervision curve; its
+        // deceleration assumption is higher than the one Create's approachTargetSpeed actually
+        // applies, so an ATO following only that curve overruns the target - in moving block it
+        // would end up much closer to the train ahead than the safety margin.
         double limit = Cbtc.clampLimit(speedLimit);
-        double targetKmh = Cbtc.recommendedSpeed(limit);
+        double targetKmh = Math.min(Cbtc.recommendedSpeed(limit), atoReachableSpeedKmh(distanceToSignal));
         // km/h -> blocks/tick (train.speed * 20 * 3.6 is km/h).
         double targetBlocks = targetKmh / 72.0;
         if (!Double.isFinite(targetBlocks) || targetBlocks < 0) targetBlocks = 0;
@@ -1367,6 +1371,27 @@ public class ETCS {
         train.targetSpeed = targetBlocks * dir;
         train.manualTick = true;
         train.approachTargetSpeed(1);
+    }
+
+    /** Safety factor on ATO's own braking distance, and stand-off kept before the stop target. */
+    private static final double ATO_BRAKE_SAFETY = 0.95;
+    private static final double ATO_STOP_BUFFER_M = 1.0;
+
+    /**
+     * Highest speed (km/h) from which ATO can still stop before the stop target at
+     * {@code distanceM}, braking with the deceleration Create's {@code approachTargetSpeed}
+     * applies (one acceleration step per tick). Returns 0 at/inside the stand-off and a
+     * non-binding value when the target distance is unknown.
+     */
+    private double atoReachableSpeedKmh(double distanceM) {
+        if (Double.isNaN(distanceM)) return Double.MAX_VALUE;
+        double reach = distanceM - ATO_STOP_BUFFER_M;
+        if (reach <= 0.0) return 0.0;
+        double deceleration = train.acceleration(); // blocks/tick^2
+        if (!(deceleration > 0.0)) return Double.MAX_VALUE;
+        // v = sqrt(2 a s) in blocks/tick; 1 block/tick = 72 km/h.
+        double blocksPerTick = Math.sqrt(2.0 * deceleration * ATO_BRAKE_SAFETY * reach);
+        return Double.isFinite(blocksPerTick) ? blocksPerTick * 72.0 : Double.MAX_VALUE;
     }
 
     /** Server-side ATO dropout: clears the flag on the train, syncs clients and posts the reason. */

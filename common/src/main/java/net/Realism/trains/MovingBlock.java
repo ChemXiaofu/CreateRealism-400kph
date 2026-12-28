@@ -23,9 +23,9 @@ import java.util.Map;
  * curve closes to zero at the guard point instead of at a fixed block boundary.
  * <p>
  * The margin is at least one carriage length of the driving train (measured from the train's
- * own total length per carriage). If that cannot be measured, the fixed fallback carriage
- * length is used. A manual value configured in the CBTC settings menu can only raise the
- * margin, never lower it below the one-carriage minimum.
+ * own total along-track length per carriage). If that cannot be measured, the fixed fallback
+ * carriage length is used. A manual value configured in the CBTC settings menu can only raise
+ * the margin, never lower it below the one-carriage minimum.
  */
 public final class MovingBlock {
     private MovingBlock() {}
@@ -67,14 +67,12 @@ public final class MovingBlock {
     /**
      * Measured carriage length in metres, used as the unit of the safety margin.
      * <p>
-     * Uses the train's total length divided by its carriage count: Create reports the total
-     * length along the track from the bogey layout (including the half wheel spacings at the
-     * train ends and the couplings between carriages), so this is a true along-track pitch
-     * and stays correct for curves and for single-bogey carriages alike. Measuring only the
-     * first carriage's leading/trailing travelling points is wrong for a single-bogey
-     * carriage, where those two points are merely the wheel spacing (~2 m) apart and would
-     * shrink the margin to almost nothing. Falls back to {@link #FALLBACK_MARGIN_M} when the
-     * geometry is unavailable or implausibly short.
+     * Uses the train's total along-track length divided by its carriage count. Create computes
+     * that total from the bogey layout (bogey spacings plus the couplings between carriages), so
+     * it is the real carriage pitch and works for any bogey arrangement without depending on
+     * how the first carriage's leading/trailing travelling points happen to relate to each other.
+     * Falls back to {@link #FALLBACK_MARGIN_M} when the geometry is unavailable or implausibly
+     * short.
      */
     public static double carriageLength(Train train) {
         if (train == null || train.carriages == null || train.carriages.isEmpty() || train.graph == null) {
@@ -142,9 +140,21 @@ public final class MovingBlock {
     public static final class Scout extends TravellingPoint {
         private final Presence presence;
         private boolean blockedByTrain;
+        /** Guard distance measured from the scan start; NaN until another train is met. */
+        private double guardDistance = Double.NaN;
 
         public Scout(Train self) {
             this.presence = new Presence(self, marginFor(self));
+        }
+
+        /**
+         * Distance from the scan start (our leading end) to the moving-block guard point, or NaN
+         * when no other train lies on the scanned path. Unlike the edge coordinate returned by
+         * {@link #travel}, this is exact even when the guard point falls on an edge before the
+         * one the obstacle was found on.
+         */
+        public double guardDistance() {
+            return guardDistance;
         }
 
         @Override
@@ -153,18 +163,29 @@ public final class MovingBlock {
                                            double prevPos, double totalDistance) {
             Double signalStop = super.edgeTraversedFrom(graph, forward, edgePointListener, turnListener,
                     prevPos, totalDistance);
-            if (signalStop != null) return signalStop;
-            if (blockedByTrain || edge == null) return null;
-            Double obstacle = findObstacle(graph, forward, prevPos);
-            if (obstacle != null) blockedByTrain = true;
-            return obstacle;
+            if (blockedByTrain || edge == null) return signalStop;
+            Obstacle obstacle = findObstacle(graph, forward, prevPos, totalDistance);
+            if (obstacle == null) return signalStop;
+            // A blocking signal before the guard point stays the stop target; otherwise the train
+            // (and its guard point) limits the scan.
+            if (signalStop != null && (forward ? signalStop <= obstacle.edgePosition
+                    : signalStop >= obstacle.edgePosition)) {
+                return signalStop;
+            }
+            blockedByTrain = true;
+            guardDistance = obstacle.distanceFromStart;
+            return obstacle.edgePosition;
         }
+
+        /** Stop coordinate on the current edge and the matching distance from the scan start. */
+        private record Obstacle(double edgePosition, double distanceFromStart) {}
 
         /**
          * Checks the portion of the current edge traversed by this step for other trains.
-         * Returns the edge coordinate where the travel must stop, or null when nothing blocks it.
+         * Returns the stop coordinate on this edge plus the guard's distance from the scan start,
+         * or null when nothing blocks the travel.
          */
-        private Double findObstacle(TrackGraph graph, boolean forward, double prevPos) {
+        private Obstacle findObstacle(TrackGraph graph, boolean forward, double prevPos, double totalDistance) {
             double length = edge.getLength();
             if (!(length > 0)) return null;
             double from = forward ? prevPos : position;
@@ -182,7 +203,13 @@ public final class MovingBlock {
                 if (nearest == Double.POSITIVE_INFINITY) return null;
                 double guard = nearest - margin;
                 if (guard > to) return null; // guard point lies beyond this travel step
-                return Math.max(lo, Math.min(hi, guard));
+                // A guard point before the start of this edge (the other train's tail is less
+                // than one margin past a track node) lies on an edge already left behind by the
+                // scan. Clamp the travel stop to the edge start but keep the true guard distance
+                // from the scan start - stopping at the node itself would leave only the tail's
+                // offset behind the node as the gap, far less than the safety margin.
+                double distanceFromStart = Math.max(0.0, totalDistance + guard);
+                return new Obstacle(Math.max(lo, Math.min(hi, guard)), distanceFromStart);
             }
             double nearest = Double.NEGATIVE_INFINITY;
             nearest = collect(nearest, presence.onEdge(edge), to, false, 0.0);
@@ -190,7 +217,8 @@ public final class MovingBlock {
             if (nearest == Double.NEGATIVE_INFINITY) return null;
             double guard = nearest + margin;
             if (guard < from) return null; // guard point lies beyond this travel step
-            return Math.max(lo, Math.min(hi, guard));
+            double distanceFromStart = Math.max(0.0, totalDistance + (length - guard));
+            return new Obstacle(Math.max(lo, Math.min(hi, guard)), distanceFromStart);
         }
 
         private TrackEdge reverseEdge(TrackGraph graph) {
