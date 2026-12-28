@@ -129,10 +129,10 @@ public class ETCStools {
         float h = CRUISE_MARK_HALF_DIAG;
         float r = CRUISE_MARK_RADIUS;
         float[] xs = {
-                cx + ux * (r + h), cx + tx * h, cx + ux * (r - h), cx - tx * h
+                cx + ux * (r + h), cx + ux * r + tx * h, cx + ux * (r - h), cx + ux * r - tx * h
         };
         float[] ys = {
-                cy + uy * (r + h), cy + ty * h, cy + uy * (r - h), cy - ty * h
+                cy + uy * (r + h), cy + uy * r + ty * h, cy + uy * (r - h), cy + uy * r - ty * h
         };
         float minY = Math.min(Math.min(ys[0], ys[1]), Math.min(ys[2], ys[3]));
         float maxY = Math.max(Math.max(ys[0], ys[1]), Math.max(ys[2], ys[3]));
