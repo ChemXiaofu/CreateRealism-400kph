@@ -6,6 +6,8 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.simibubi.create.content.trains.entity.Train;
+import com.simibubi.create.infrastructure.config.AllConfigs;
 import net.Realism.config.RealismConfig;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.GameRenderer;
@@ -77,6 +79,81 @@ public class ETCStools {
     public static void renderElement(GuiGraphics graphics, ResourceLocation path, int x, int y, int width, int height) {
         RenderSystem.setShaderTexture(0, path);
         graphics.blit(path, x, y, 0, 0, width, height, width, height);
+    }
+
+    /**
+     * Resulting rotation direction for the 400 km/h dial scale (0.9 deg/kmh up to 200,
+     * 0.5 deg/kmh from 200 to 400), in degrees measured clockwise from the -233.5 deg
+     * zero position.
+     */
+    private static double dialAngleDeg(double speed) {
+        double v = Math.max(0.0, Math.min(400.0, speed));
+        if (v <= 200.0) return -233.5 + 0.9 * v;
+        return -53.5 + 0.5 * (v - 200.0);
+    }
+
+    // ---- yellow diamond: cruise speed set by Create's scroll-wheel throttle ----
+    /** Centre radius of the diamond on the dial rim (same ring as the braking arc / LZB triangle). */
+    private static final float CRUISE_MARK_RADIUS = 108.5f;
+    /** Half diagonal of the diamond (tip-to-centre distance). */
+    private static final float CRUISE_MARK_HALF_DIAG = 5.5f;
+    private static final int COL_CRUISE_MARK = 0xFFFFD84A;
+
+    /**
+     * Cruise speed in km/h for the current throttle setting. Matches Create's manual driving
+     * cap: {@code maxSpeed() * manualTrainSpeedModifier} scaled by {@code train.throttle}
+     * (1/18 .. 1, set with the mouse wheel). The modifier is a server config value, so it is
+     * read live on every call rather than baked in.
+     */
+    public static double cruiseSpeedKmh(Train train) {
+        if (train == null) return 0.0;
+        double modifier = AllConfigs.server().trains.manualTrainSpeedModifier.getF();
+        double throttle = Math.max(0.0, Math.min(1.0, train.throttle));
+        return train.maxSpeed() * modifier * throttle * 20.0 * 3.6;
+    }
+
+    /**
+     * Draws the yellow diamond cruise marker on the dial rim at the given cruise speed.
+     * The dial geometry is the shared 400 km/h scale; in ETCS mph mode the speed follows the
+     * needle (clamped at 400 km/h before the mph conversion). The marker is always drawn
+     * while a player is driving, including at full throttle.
+     */
+    public static void renderCruiseMarker(GuiGraphics graphics, float cx, float cy,
+                                          double cruiseKmh, boolean useMph) {
+        double speed = Math.abs(cruiseKmh);
+        if (speed > 400.0) speed = 400.0;
+        if (useMph) speed *= 0.621371192;
+        double a = Math.toRadians(dialAngleDeg(speed));
+        float ux = (float) Math.cos(a), uy = (float) Math.sin(a);
+        float tx = -uy, ty = ux;
+        float h = CRUISE_MARK_HALF_DIAG;
+        float r = CRUISE_MARK_RADIUS;
+        float[] xs = {
+                cx + ux * (r + h), cx + tx * h, cx + ux * (r - h), cx - tx * h
+        };
+        float[] ys = {
+                cy + uy * (r + h), cy + ty * h, cy + uy * (r - h), cy - ty * h
+        };
+        float minY = Math.min(Math.min(ys[0], ys[1]), Math.min(ys[2], ys[3]));
+        float maxY = Math.max(Math.max(ys[0], ys[1]), Math.max(ys[2], ys[3]));
+        int y0 = (int) Math.floor(minY);
+        int y1 = (int) Math.ceil(maxY);
+        for (int y = y0; y < y1; y++) {
+            float py = y + 0.5f;
+            float xMin = Float.MAX_VALUE, xMax = -Float.MAX_VALUE;
+            for (int i = 0; i < 4; i++) {
+                int j = (i + 1) % 4;
+                float ya = ys[i], yb = ys[j];
+                if ((py >= ya && py < yb) || (py >= yb && py < ya)) {
+                    float x = xs[i] + (xs[j] - xs[i]) * (py - ya) / (yb - ya);
+                    xMin = Math.min(xMin, x);
+                    xMax = Math.max(xMax, x);
+                }
+            }
+            if (xMin < xMax) {
+                graphics.fill(Math.round(xMin), y, Math.round(xMax), y + 1, COL_CRUISE_MARK);
+            }
+        }
     }
 
     public static void optimizedRenderSpeedCurve(GuiGraphics graphics, PoseStack poseStack, int centerX, int centerY, double maxSpeed, int color) {

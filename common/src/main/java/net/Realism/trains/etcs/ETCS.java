@@ -581,6 +581,10 @@ public class ETCS {
             renderTurnMarkers(graphics, xPos, yPos, zoom);
         }
         renderBrakingCurve(graphics, posestack, xPos - 12, yPos + 5);
+        // Yellow diamond: cruise speed set by Create's scroll-wheel throttle, sitting on the
+        // dial rim just outside the braking arc. Follows the mph/kmh preference of the dial.
+        ETCStools.renderCruiseMarker(graphics, xPos + 145f, yPos + 124f,
+                ETCStools.cruiseSpeedKmh(train), RealismConfig.CLIENT.ETCSMPH.get());
         renderGuidanceCells(graphics, xPos, yPos);
         renderMessages(graphics, xPos, yPos);
         renderTargetPanel(graphics, posestack, xPos, yPos);
@@ -614,9 +618,9 @@ public class ETCS {
     /**
      * LZB supervision on the ETCS bezel, laid out like the ICE 4 MFD: target-distance column
      * left of the dial (dial art shifted right by {@link Lzb#DIAL_SHIFT}), big slanted yellow
-     * target speed under the dial, and a single red Vsoll triangle on the dial rim. There is
-     * no outer speed arc in LZB mode (the MFD has none; the yellow marker on the real dial is
-     * AFB speed and is not drawn). Overspeed only warns, never brakes.
+     * target speed under the dial, a single red Vsoll triangle on the dial rim and the yellow
+     * diamond cruise marker (scroll-wheel throttle) at the dial rim's outer ring. There is
+     * no outer speed arc in LZB mode. Overspeed only warns, never brakes.
      */
     private void renderLzb(GuiGraphics graphics, int xPos, int yPos) {
         double actualSpeed = Math.abs(train.speed * 20.0 * 3.6);
@@ -638,6 +642,10 @@ public class ETCS {
         }
 
         Lzb.renderAllowedMarker(graphics, xPos, yPos, allowed);
+        // Yellow diamond: cruise speed (scroll-wheel throttle) on the shifted dial rim,
+        // metric only; it stays visible alongside the red allowed-speed triangle.
+        ETCStools.renderCruiseMarker(graphics, xPos + 145 + Lzb.DIAL_SHIFT, yPos + 124f,
+                ETCStools.cruiseSpeedKmh(train), false);
         Lzb.render(graphics, Minecraft.getInstance().font, xPos, yPos, allowed, target, gLamp);
     }
 
@@ -686,6 +694,11 @@ public class ETCS {
             playBeepSound();
         }
         lastTvmSpeed = indication.speed();
+
+        // Yellow diamond: cruise speed (scroll-wheel throttle) on the dial rim. Drawn before
+        // the flashing check below so it stays fixed while the indication blinks.
+        ETCStools.renderCruiseMarker(graphics, xPos + 145f, yPos + 124f,
+                ETCStools.cruiseSpeedKmh(train), false);
 
         boolean visible = !indication.flashing()
                 || ((System.currentTimeMillis() / TVM_FLASH_HALF_PERIOD_MS) & 1L) == 0L;

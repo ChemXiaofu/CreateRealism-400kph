@@ -23,8 +23,8 @@ import java.util.Locale;
  *   <li>target speed (Vziel): large slanted yellow seven-segment digits <b>inside the
  *       lower part of the dial face</b> (under the needle hub);</li>
  *   <li>allowed speed (Vsoll): a single red equilateral triangle on the dial rim at the live ETCS
- *       braking-curve value. No outer speed arc in LZB mode; the yellow marker on the real
- *       MFD is the AFB cruise speed and is not drawn;</li>
+ *       braking-curve value. No outer speed arc in LZB mode; the yellow diamond cruise
+ *       marker (scroll-wheel throttle) is drawn on the same rim;</li>
  *   <li>status tile in the cell row under the dial: blue B (LZB ready) always; the red G
  *       lamp has three states - off (not drawn at all, no grey placeholder), steady
  *       (deceleration coming up) and blinking (decelerate now, combined with the warning
@@ -249,8 +249,9 @@ public final class Lzb {
 
     /**
      * Draws the red Vsoll triangle on the speedometer rim at the allowed speed (dial centre
-     * is {@link #DIAL_CX}/{@link #DIAL_CY} after the shift). This is the only marker on the
-     * LZB dial; there is no outer speed arc and no yellow AFB marker.
+     * is {@link #DIAL_CX}/{@link #DIAL_CY} after the shift). There is no outer speed arc;
+     * the yellow diamond cruise marker is drawn separately by
+     * {@link ETCStools#renderCruiseMarker}.
      */
     public static void renderAllowedMarker(GuiGraphics graphics, int xPos, int yPos, double allowedKmh) {
         double a = Math.toRadians(dialAngleDeg(allowedKmh));
