@@ -331,12 +331,12 @@ public final class Cbtc {
     }
 
     /**
-     * Draws the CBTC settings menu: block system toggle, safety margin (automatic = 1
+     * Draws the CBTC settings menu: block system toggle, safety margin (automatic = 2
      * carriage lengths, or a manually edited value that can only be larger), and Back.
      *
      * @param effectiveMarginM margin currently in force (metres)
      * @param marginAuto       true when the margin follows the automatic minimum
-     * @param autoMarginM      automatic minimum margin in metres (1 carriage length)
+     * @param autoMarginM      automatic minimum margin in metres (2 carriage lengths)
      * @param editingMargin    true while the margin row is being edited
      * @param draftMarginM     value being edited; 0 means automatic
      */
@@ -412,6 +412,12 @@ public final class Cbtc {
     private static final int SCH_TRAIN_FILL = 0xFFF2B01E;
     private static final int SCH_TRAIN_EDGE = 0xFFFFDC78;
     private static final int SCH_GUARD = 0xFFE84A50;
+    /** Translucent green glow along the route from our train to the ATP safe-stop target. */
+    private static final int SCH_STOP_BAND = 0x592BD889;
+    /** Bright end bar marking where the safe-stop band ends (stop target within range). */
+    private static final int SCH_STOP_CAP = 0xFF6BF0A8;
+    /** Length over which the band fades out when the range ends without a stop target. */
+    private static final float SCH_STOP_FADE = 26f;
 
     private static float schematicX(double distance) {
         double clamped = Math.max(0.0, Math.min(SCHEMATIC_RANGE_M, distance));
@@ -483,6 +489,36 @@ public final class Cbtc {
         }
     }
 
+    /**
+     * Fills a translucent band along the planned route lane between local x0 and x1. The band
+     * follows the same fork curve as the track so it stays centred on the route. With a positive
+     * {@code fadeLen} the last {@code fadeLen} pixels fade to transparent.
+     */
+    private static void schStopBand(GuiGraphics g, int ox, int oy, float x0, float x1,
+                                    float fadeLen, RouteSchematic.ForkMark activeFork) {
+        if (x1 <= x0) return;
+        int start = (int) Math.floor(ox + x0);
+        int end = (int) Math.ceil(ox + x1);
+        int alpha = (SCH_STOP_BAND >>> 24) & 0xFF;
+        for (int x = start; x < end; x++) {
+            float lx = x - ox + 0.5f;
+            if (lx < x0 || lx > x1) continue;
+            float y = routeLaneY(lx, activeFork);
+            int color = SCH_STOP_BAND;
+            if (fadeLen > 0f) {
+                float remain = x1 - lx;
+                if (remain < fadeLen) {
+                    float k = Math.max(0f, Math.min(1f, remain / fadeLen));
+                    color = (color & 0x00FFFFFF) | (((int) (alpha * k)) << 24);
+                }
+            }
+            int iy0 = Math.round(oy + y - 5f);
+            int iy1 = Math.round(oy + y + 5f);
+            if (iy1 <= iy0) iy1 = iy0 + 1;
+            g.fill(x, iy0, x + 1, iy1, color);
+        }
+    }
+
     private static void schDiamond(GuiGraphics g, int cx, int cy, int radius, int color) {
         fillTriangle(g, cx, cy - radius, cx - radius, cy, cx + radius, cy, color);
         fillTriangle(g, cx - radius, cy, cx + radius, cy, cx, cy + radius, color);
@@ -515,6 +551,19 @@ public final class Cbtc {
                 activeFork = f;
                 break;
             }
+        }
+
+        // 0) safe-stop light band: green glow from our train to the ATP stop target (guard
+        // point / red signal / destination / track end); fades out when the range ends first.
+        boolean stopKnown = !Double.isNaN(schematic.stopDistance)
+                && schematic.stopDistance >= 0.0 && schematic.stopDistance <= SCHEMATIC_RANGE_M;
+        float bandEnd = stopKnown ? schematicX(schematic.stopDistance) : SCHEMATIC_X1;
+        schStopBand(graphics, ox, oy, SCHEMATIC_X0, bandEnd,
+                stopKnown ? 0f : SCH_STOP_FADE, activeFork);
+        if (stopKnown && bandEnd > SCHEMATIC_X0 + 0.5f) {
+            int cx = Math.round(ox + bandEnd);
+            int cy = Math.round(oy + routeLaneY(bandEnd, activeFork));
+            graphics.fill(cx - 1, cy - 6, cx + 1, cy + 7, SCH_STOP_CAP);
         }
 
         // 1) dim branches / unused directions

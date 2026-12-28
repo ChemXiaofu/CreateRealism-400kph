@@ -1496,7 +1496,7 @@ public class ETCS {
         }
     }
 
-    /** Commits a margin edit: zero means automatic (1 carriage length), never below that minimum. */
+    /** Commits a margin edit: zero means automatic (2 carriage lengths), never below that minimum. */
     private void commitCbtcMarginEdit() {
         if (!cbtcMarginEditing) return;
         cbtcMarginEditing = false;
@@ -2346,7 +2346,7 @@ public class ETCS {
             RouteGuidance schematicGuidance = RouteGuidanceManager.getForTrain(train);
             if (schematicGuidance != null && !schematicGuidance.valid) schematicGuidance = null;
             schematic = RouteSchematic.build(train, schematicGuidance, backward,
-                    isCbtcMovingBlockEnabled());
+                    isCbtcMovingBlockEnabled(), distanceToSignal);
         }
 
         // Create and send the sync packet, including new-route sound flag
