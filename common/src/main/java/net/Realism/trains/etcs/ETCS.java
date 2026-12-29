@@ -1413,7 +1413,11 @@ public class ETCS {
         if (!Double.isFinite(targetBlocks) || targetBlocks < 0) targetBlocks = 0;
         double maxBlocks = train.maxSpeed() * Math.max(0.0, Math.min(1.0, train.throttle));
         if (maxBlocks > 0) targetBlocks = Math.min(targetBlocks, maxBlocks);
-        double dir = backward ? -1.0 : 1.0;
+        // Follow the route's own direction (Create's path search returns a negative distance
+        // when the destination lies behind the structural front) rather than the last travel
+        // direction: after stopping at a station the speed sign is zero and the stale flag
+        // would send ATO the wrong way, e.g. after switching ends / reversing the service.
+        double dir = guidance.distanceToDestination < 0 ? -1.0 : 1.0;
         train.targetSpeed = targetBlocks * dir;
         train.manualTick = true;
         train.approachTargetSpeed(1);
