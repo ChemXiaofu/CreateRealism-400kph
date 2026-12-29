@@ -222,7 +222,7 @@ public class SignalFinder {
                 // fixed-block signal while the preceding train has already completely passed
                 // that signal. Fixed-block spacing would let us pull up to the signal there, so
                 // use the signal stop point instead of the earlier guard point. Only when the
-                // nearest point of the preceding train lies strictly beyond the signal (it has
+                // nearest point of the preceding train lies at least 1 m beyond the signal (it has
                 // fully passed it) - otherwise the earlier guard point stays in force.
                 double probeRange = Math.min(actualMaxDistance, Math.max(0.0, nearest));
                 if (probeRange > 0.0 && nearest > guard + 0.05) {
@@ -236,7 +236,7 @@ public class SignalFinder {
                         }
                     }
                     if (!Double.isNaN(fixedSignal) && guard < fixedSignal
-                            && fixedSignal < nearest - 0.05) {
+                            && fixedSignal < nearest - 1.0) {
                         target = fixedSignal;
                     }
                 }
