@@ -40,6 +40,12 @@
   "realism.gui.accel.label": "Train Acceleration:",
   "realism.gui.accel.value.label": "Acceleration:",
   "realism.gui.accel.default": "Default Acceleration: %s m/s^2",
+  "realism.gui.afb.label": "AFB brake intervention",
+  "realism.gui.afb.on": "ON",
+  "realism.gui.afb.off": "OFF",
+  "realism.etcs.msg.afb_on": "AFB brake intervention enabled",
+  "realism.etcs.msg.afb_off": "AFB brake intervention disabled",
+  "realism.etcs.msg.afb_off_switch": "Train control system changed: AFB brake intervention disabled",
 
   "realism.button.confirm": "Confirm",
 

@@ -40,6 +40,12 @@
   "realism.gui.accel.label": "列车加速度配置:",
   "realism.gui.accel.value.label": "加速度:",
   "realism.gui.accel.default": "默认加速度为: %s m/s^2",
+  "realism.gui.afb.label": "AFB 制动介入",
+  "realism.gui.afb.on": "开",
+  "realism.gui.afb.off": "关",
+  "realism.etcs.msg.afb_on": "AFB 制动介入已开启",
+  "realism.etcs.msg.afb_off": "AFB 制动介入已关闭",
+  "realism.etcs.msg.afb_off_switch": "控制系统已切换，AFB 制动介入已关闭",
 
   "realism.button.confirm": "确定",
 

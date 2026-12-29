@@ -17,6 +17,7 @@
     "NavigationMixin",
     "OrientedContraptionEntityMixin",
     "ScheduleRuntimeMixin",
+    "TrainControlsMixin",
     "TrainMixin",
     "mixinaccesors.TramSignDataAccessor"
   ],

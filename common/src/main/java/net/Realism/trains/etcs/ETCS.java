@@ -148,6 +148,15 @@ public class ETCS {
     private static final int TS_TILT_INTENSITY = 4;
     private static final int TS_ACCEL_MODE = 5;
     private static final int TS_ACCEL_VALUE = 6;
+    private static final int TS_AFB = 7;
+
+    /** Fixed maximum speed (km/h) AFB imposes while the train is reversing. */
+    public static final double AFB_REVERSE_LIMIT_KMH = 45.0;
+    // AFB caps (km/h) computed by applyAfb each server tick; NaN while AFB is not active.
+    private double afbCapForwardKmh = Double.NaN;
+    private double afbCapReverseKmh = Double.NaN;
+    /** Set by clampAfbManualTarget when Create's control handler already applied this tick. */
+    private boolean afbControlledThisTick = false;
 
     private boolean plusKeyWasDown = false;
     private boolean minusKeyWasDown = false;
@@ -286,6 +295,7 @@ public class ETCS {
         }
         cachedAllowedSpeed = speedLimit;
         applyCbtcAto(activeMode, guidance);
+        applyAfb(activeMode);
 
         // Needle rotation is computed client-side at render time, from the viewer's
         // own km/h-vs-mph setting - computing it here would read the client config
@@ -319,6 +329,9 @@ public class ETCS {
 
     public void stop(){
         toUpdate = false;
+        afbCapForwardKmh = Double.NaN;
+        afbCapReverseKmh = Double.NaN;
+        afbControlledThisTick = false;
         RNetworking.sendToServer(new ETCSStartStopPacket(toUpdate,train.id));
     }
     /**
@@ -603,7 +616,7 @@ public class ETCS {
         // Yellow diamond: cruise speed set by Create's scroll-wheel throttle, sitting on the
         // dial rim just outside the braking arc. Follows the mph/kmh preference of the dial.
         ETCStools.renderCruiseMarker(graphics, xPos + 145f, yPos + 124f,
-                ETCStools.cruiseSpeedKmh(train), RealismConfig.CLIENT.ETCSMPH.get());
+                cruiseMarkerKmh(activeStmMode()), RealismConfig.CLIENT.ETCSMPH.get());
         renderGuidanceCells(graphics, xPos, yPos);
         renderMessages(graphics, xPos, yPos);
         renderTargetPanel(graphics, posestack, xPos, yPos);
@@ -639,7 +652,7 @@ public class ETCS {
      * left of the dial (dial art shifted right by {@link Lzb#DIAL_SHIFT}), big slanted yellow
      * target speed under the dial, a single red Vsoll triangle on the dial rim and the yellow
      * diamond cruise marker (scroll-wheel throttle) at the dial rim's outer ring. There is
-     * no outer speed arc in LZB mode. Overspeed only warns, never brakes.
+     * no outer speed arc in LZB mode. Overspeed only warns unless AFB brake intervention is engaged.
      */
     private void renderLzb(GuiGraphics graphics, int xPos, int yPos) {
         double actualSpeed = Math.abs(train.speed * 20.0 * 3.6);
@@ -664,7 +677,7 @@ public class ETCS {
         // Yellow diamond: cruise speed (scroll-wheel throttle) on the shifted dial rim,
         // metric only; it stays visible alongside the red allowed-speed triangle.
         ETCStools.renderCruiseMarker(graphics, xPos + 145 + Lzb.DIAL_SHIFT, yPos + 124f,
-                ETCStools.cruiseSpeedKmh(train), false);
+                cruiseMarkerKmh(activeStmMode()), false);
         Lzb.render(graphics, Minecraft.getInstance().font, xPos, yPos, allowed, target, gLamp);
     }
 
@@ -1235,6 +1248,7 @@ public class ETCS {
         if (s != null && s.as == TrainSettings.accelerationSetting.CUSTOM) {
             rows.add(TS_ACCEL_VALUE);
         }
+        rows.add(TS_AFB);
         return rows;
     }
 
@@ -1276,6 +1290,13 @@ public class ETCS {
             case TS_TILT_DIRECTION -> {
                 trainSettingsDraft.Inside = !trainSettingsDraft.Inside;
                 saveTrainSettings(trainSettingsDraft);
+            }
+            case TS_AFB -> {
+                trainSettingsDraft.afbEnabled = !trainSettingsDraft.afbEnabled;
+                saveTrainSettings(trainSettingsDraft);
+                ETCSMessages.push("afb", ETCSMessages.Severity.INFO,
+                        Component.translatable(trainSettingsDraft.afbEnabled
+                                ? "realism.etcs.msg.afb_on" : "realism.etcs.msg.afb_off").getString(), 3000);
             }
             case TS_MIN_SPEED, TS_MAX_TILT, TS_TILT_INTENSITY, TS_ACCEL_VALUE ->
                     trainSettingsEditing = true;
@@ -1349,13 +1370,20 @@ public class ETCS {
         if (!mode.isSelectable()) return;
         if (activeStmMode() != mode) {
             TrainSettings updated = currentTrainSettings().copy();
+            boolean afbWasOn = updated.afbEnabled;
             updated.stmMode = mode;
             // ATO is a CBTC function; switching to any other system drops back to manual.
             if (mode != StmMode.CBTC) updated.atoEnabled = false;
+            // AFB is only valid for the system it was engaged in: any system switch clears it.
+            updated.afbEnabled = false;
             saveTrainSettings(updated);
             ETCSMessages.push("stm", ETCSMessages.Severity.INFO,
                     Component.translatable("realism.etcs.msg.stm_mode",
                             Component.translatable(mode.translationKey()).getString()).getString(), 4000);
+            if (afbWasOn) {
+                ETCSMessages.push("afb", ETCSMessages.Severity.WARNING,
+                        Component.translatable("realism.etcs.msg.afb_off_switch").getString(), 3000);
+            }
         }
         closeCbtcMenu();
         closeRouteSettings();
@@ -1409,6 +1437,87 @@ public class ETCS {
         // v = sqrt(2 a s) in blocks/tick; 1 block/tick = 72 km/h.
         double blocksPerTick = Math.sqrt(2.0 * deceleration * ATO_BRAKE_SAFETY * reach);
         return Double.isFinite(blocksPerTick) ? blocksPerTick * 72.0 : Double.MAX_VALUE;
+    }
+
+    // ------------------------------------------------------------------ AFB brake intervention
+
+    private static boolean afbModeSupported(StmMode mode) {
+        return mode != null && (mode == StmMode.OFF || mode.isPzbLzb());
+    }
+
+    private boolean isAfbEnabled() {
+        TrainSettings settings = currentTrainSettings();
+        return settings != null && settings.afbEnabled;
+    }
+
+    private boolean isAfbEngaged(StmMode mode) {
+        return afbModeSupported(mode) && isAfbEnabled();
+    }
+
+    /**
+     * Cruise speed drawn by the yellow diamond. While AFB is engaged and the train is
+     * reversing, the fixed AFB reverse limit replaces the throttle cruise speed, so the
+     * diamond moves to that speed.
+     */
+    private double cruiseMarkerKmh(StmMode mode) {
+        if (isAfbEngaged(mode) && backward) return AFB_REVERSE_LIMIT_KMH;
+        return ETCStools.cruiseSpeedKmh(train);
+    }
+
+    /**
+     * AFB (automatic braking intervention) for native ETCS and PZB/LZB (server tick). AFB
+     * never accelerates: it only brakes when the current speed exceeds the lower of the
+     * yellow-diamond cruise speed and the supervised speed limit (a fixed 45 km/h while
+     * reversing). The cap is additionally limited to the speed from which Create's own
+     * braking can still stop before the stop target (same formula as ATO), because the
+     * displayed supervision curve assumes a higher deceleration than the one Create applies.
+     * When the limit rises again the caps rise but nothing accelerates the train: with the
+     * target distance clear the driver has to apply W to move off.
+     */
+    private void applyAfb(StmMode activeMode) {
+        if (train == null || !isAfbEngaged(activeMode)) {
+            afbCapForwardKmh = Double.NaN;
+            afbCapReverseKmh = Double.NaN;
+            afbControlledThisTick = false;
+            return;
+        }
+        double limit = Math.max(0.0, speedLimit);
+        double reachable = atoReachableSpeedKmh(distanceToSignal);
+        double cruise = Math.max(0.0, ETCStools.cruiseSpeedKmh(train));
+        double forwardCap = Math.min(Math.min(cruise, limit), reachable);
+        double reverseCap = Math.min(Math.min(AFB_REVERSE_LIMIT_KMH, limit), reachable);
+        afbCapForwardKmh = Double.isFinite(forwardCap) ? Math.max(0.0, forwardCap) : 0.0;
+        afbCapReverseKmh = Double.isFinite(reverseCap) ? Math.max(0.0, reverseCap) : 0.0;
+
+        double speed = train.speed;
+        if (!afbControlledThisTick && speed != 0.0) {
+            double cap = speed < 0.0 ? afbCapReverseKmh : afbCapForwardKmh;
+            if (Math.abs(speed) * 72.0 > cap + 1e-6) {
+                double dir = speed < 0.0 ? -1.0 : 1.0;
+                train.targetSpeed = cap / 72.0 * dir;
+                train.manualTick = true;
+                train.approachTargetSpeed(1);
+            }
+        }
+        afbControlledThisTick = false;
+    }
+
+    /**
+     * Clamps the manual target speed computed by Create's control handler just before it is
+     * applied. Without this, holding W (one acceleration step per tick in the level tick)
+     * and AFB braking (one deceleration step per tick in the train tick) would cancel out,
+     * and a train stopped at a red signal could creep away when W is held.
+     */
+    public void clampAfbManualTarget(Train target) {
+        if (target == null) return;
+        StmMode mode = currentTrainSettingsFor(target).stmMode;
+        if (!toUpdate || !isAfbEngaged(mode)) return;
+        double cap = target.targetSpeed < 0.0 ? afbCapReverseKmh : afbCapForwardKmh;
+        if (Double.isNaN(cap)) return;
+        double blocks = cap / 72.0;
+        if (target.targetSpeed > blocks) target.targetSpeed = blocks;
+        else if (target.targetSpeed < -blocks) target.targetSpeed = -blocks;
+        afbControlledThisTick = true;
     }
 
     /** Server-side ATO dropout: clears the flag on the train, syncs clients and posts the reason. */
@@ -1875,6 +1984,7 @@ public class ETCS {
             case TS_TILT_INTENSITY -> "realism.gui.tilt.intensity.label";
             case TS_ACCEL_MODE -> "realism.gui.accel.label";
             case TS_ACCEL_VALUE -> "realism.gui.accel.value.label";
+            case TS_AFB -> "realism.gui.afb.label";
             default -> "realism.etcs.train_settings.title";
         }).getString();
     }
@@ -1897,6 +2007,8 @@ public class ETCS {
                 case CUSTOM -> "realism.gui.accel.setting.custom";
             }).getString();
             case TS_ACCEL_VALUE -> String.format(Locale.ROOT, "%.1f m/s^2", s.customAcceleration);
+            case TS_AFB -> Component.translatable(s.afbEnabled
+                    ? "realism.gui.afb.on" : "realism.gui.afb.off").getString();
             default -> "";
         };
     }

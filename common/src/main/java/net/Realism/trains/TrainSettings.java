@@ -28,6 +28,12 @@ public class TrainSettings {
     public double cbtcMarginM = 0.0;
     /** Show the ahead track schematic strip under the CBTC DMI (off by default). */
     public boolean cbtcShowSchematic = false;
+    /**
+     * AFB (automatic braking intervention) for native ETCS and PZB/LZB: brakes the train down
+     * to the lower of the yellow-diamond cruise speed and the signal speed limit (and applies
+     * a fixed limit while reversing). Off by default; cleared when the STM system is switched.
+     */
+    public boolean afbEnabled = false;
 
     public double customAcceleration = 1.0;
 
@@ -53,6 +59,7 @@ public class TrainSettings {
         copy.cbtcMovingBlock = cbtcMovingBlock;
         copy.cbtcMarginM = cbtcMarginM;
         copy.cbtcShowSchematic = cbtcShowSchematic;
+        copy.afbEnabled = afbEnabled;
         copy.customAcceleration = customAcceleration;
         copy.customMaxTilt = customMaxTilt;
         copy.customMinSpeed = customMinSpeed;
@@ -110,6 +117,7 @@ public class TrainSettings {
         tag.putBoolean("CbtcMovingBlock", this.cbtcMovingBlock);
         tag.putDouble("CbtcMarginM", this.cbtcMarginM);
         tag.putBoolean("CbtcShowSchematic", this.cbtcShowSchematic);
+        tag.putBoolean("AfbEnabled", this.afbEnabled);
         tag.putDouble("CustomAcceleration", this.customAcceleration);
         tag.putFloat("CustomMaxTilt", this.customMaxTilt);
         tag.putDouble("CustomMinSpeed", this.customMinSpeed);
@@ -127,6 +135,7 @@ public class TrainSettings {
         settings.cbtcMovingBlock = !tag.contains("CbtcMovingBlock") || tag.getBoolean("CbtcMovingBlock");
         settings.cbtcMarginM = tag.getDouble("CbtcMarginM");
         settings.cbtcShowSchematic = tag.contains("CbtcShowSchematic") && tag.getBoolean("CbtcShowSchematic");
+        settings.afbEnabled = tag.contains("AfbEnabled") && tag.getBoolean("AfbEnabled");
         settings.customAcceleration = tag.getDouble("CustomAcceleration");
         settings.customMaxTilt = tag.getFloat("CustomMaxTilt");
         settings.customMinSpeed = tag.getDouble("CustomMinSpeed");
