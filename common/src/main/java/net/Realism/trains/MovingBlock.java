@@ -142,6 +142,8 @@ public final class MovingBlock {
         private boolean blockedByTrain;
         /** Guard distance measured from the scan start; NaN until another train is met. */
         private double guardDistance = Double.NaN;
+        /** Distance from the scan start to the nearest point of the other train (obstacle). */
+        private double nearestDistance = Double.NaN;
 
         public Scout(Train self) {
             this.presence = new Presence(self, marginFor(self));
@@ -155,6 +157,16 @@ public final class MovingBlock {
          */
         public double guardDistance() {
             return guardDistance;
+        }
+
+        /** Distance from the scan start to the nearest point of the other train; NaN if none. */
+        public double nearestDistance() {
+            return nearestDistance;
+        }
+
+        /** True when the travel was stopped by another train's guard point. */
+        public boolean blockedByTrain() {
+            return blockedByTrain;
         }
 
         @Override
@@ -174,11 +186,12 @@ public final class MovingBlock {
             }
             blockedByTrain = true;
             guardDistance = obstacle.distanceFromStart;
+            nearestDistance = obstacle.nearestDistance;
             return obstacle.edgePosition;
         }
 
-        /** Stop coordinate on the current edge and the matching distance from the scan start. */
-        private record Obstacle(double edgePosition, double distanceFromStart) {}
+        /** Stop coordinate on the current edge and the matching distances from the scan start. */
+        private record Obstacle(double edgePosition, double distanceFromStart, double nearestDistance) {}
 
         /**
          * Checks the portion of the current edge traversed by this step for other trains.
@@ -209,7 +222,8 @@ public final class MovingBlock {
                 // from the scan start - stopping at the node itself would leave only the tail's
                 // offset behind the node as the gap, far less than the safety margin.
                 double distanceFromStart = Math.max(0.0, totalDistance + guard);
-                return new Obstacle(Math.max(lo, Math.min(hi, guard)), distanceFromStart);
+                double nearestDistance = Math.max(0.0, totalDistance + nearest);
+                return new Obstacle(Math.max(lo, Math.min(hi, guard)), distanceFromStart, nearestDistance);
             }
             double nearest = Double.NEGATIVE_INFINITY;
             nearest = collect(nearest, presence.onEdge(edge), to, false, 0.0);
@@ -218,7 +232,8 @@ public final class MovingBlock {
             double guard = nearest + margin;
             if (guard < from) return null; // guard point lies beyond this travel step
             double distanceFromStart = Math.max(0.0, totalDistance + (length - guard));
-            return new Obstacle(Math.max(lo, Math.min(hi, guard)), distanceFromStart);
+            double nearestDistance = Math.max(0.0, totalDistance + (length - nearest));
+            return new Obstacle(Math.max(lo, Math.min(hi, guard)), distanceFromStart, nearestDistance);
         }
 
         private TrackEdge reverseEdge(TrackGraph graph) {

@@ -215,7 +215,33 @@ public class SignalFinder {
             // lies on an earlier edge, the true distance to the guard is shorter than the
             // distance to that edge's start and has to be used as the stop target.
             double guard = movingScout.guardDistance();
-            if (!Double.isNaN(guard)) stopDistance = Math.min(stopDistance, guard);
+            if (!Double.isNaN(guard)) {
+                double target = guard;
+                double nearest = movingScout.nearestDistance();
+                // In depots with short blocks the moving-block guard point can fall behind the
+                // fixed-block signal while the preceding train has already completely passed
+                // that signal. Fixed-block spacing would let us pull up to the signal there, so
+                // use the signal stop point instead of the earlier guard point. Only when the
+                // nearest point of the preceding train lies strictly beyond the signal (it has
+                // fully passed it) - otherwise the earlier guard point stays in force.
+                double probeRange = Math.min(actualMaxDistance, Math.max(0.0, nearest));
+                if (probeRange > 0.0 && nearest > guard + 0.05) {
+                    SignalScanResult fixedProbe = scanAheadForSignals(train, probeRange,
+                            isMovingBackward, guidance, false, true);
+                    double fixedSignal = Double.NaN;
+                    for (SignalInfo info : fixedProbe.getSignals()) {
+                        if (info.occupied() && info.signalId() != null
+                                && (Double.isNaN(fixedSignal) || info.distance() < fixedSignal)) {
+                            fixedSignal = info.distance();
+                        }
+                    }
+                    if (!Double.isNaN(fixedSignal) && guard < fixedSignal
+                            && fixedSignal < nearest - 0.05) {
+                        target = fixedSignal;
+                    }
+                }
+                stopDistance = movingScout.blockedByTrain() ? target : Math.min(stopDistance, target);
+            }
         }
         if (stopDistance < actualMaxDistance - 0.1){
             // Track ended before maxDistance - add artificial red signal at track end

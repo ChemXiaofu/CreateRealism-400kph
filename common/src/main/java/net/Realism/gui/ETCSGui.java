@@ -98,6 +98,13 @@ public class ETCSGui extends DLWindow {
 
     /** Safety net for paths that never dispatch a CloseEvent (disconnect, world change). */
     public static void forceClose() {
+        if (openTrain != null) {
+            ETCS etcs = openTrain.realism$getETCS();
+            if (etcs != null) {
+                etcs.closeRouteSettings();
+                etcs.closeCbtcMenu();
+            }
+        }
         openInstance = false;
         openTrain = null;
         escapeClosedGui = false;
@@ -193,7 +200,10 @@ public class ETCSGui extends DLWindow {
             escapeClosedGui = isEscapeDown();
             heldEnterKeys.clear();
             ETCS etcs = etcs();
-            if (etcs != null) etcs.closeRouteSettings();
+            if (etcs != null) {
+                etcs.closeRouteSettings();
+                etcs.closeCbtcMenu();
+            }
             return false;
         });
         display = addComponent(new DisplayComponent(

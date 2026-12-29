@@ -265,6 +265,8 @@ public final class Cbtc {
         fillCircle(graphics, cx, cy, 28, COL_WHITE);
         fillCircle(graphics, cx, cy, 26, 0xFF05101C);
         drawCentered(graphics, font, String.valueOf((int) Math.round(speed)), cx, cy, 1.7f, COL_WHITE);
+        // Speed unit below the dial.
+        drawCentered(graphics, font, "km/h", cx, cy + 96, 1.0f, COL_WHITE);
     }
 
     private static void drawMarker(GuiGraphics graphics, int xPos, int yPos, double speed, int color) {
