@@ -145,7 +145,7 @@ public final class Cbtc {
             renderMessageWindow(graphics, font, xPos, yPos);
         }
         if (showSchematic) {
-            renderSchematic(graphics, xPos, yPos, schematic, shortestStopM);
+            renderSchematic(graphics, xPos, yPos, schematic, shortestStopM, targetDistanceM);
         }
     }
 
@@ -416,6 +416,8 @@ public final class Cbtc {
     private static final int SCH_TRAIN_FILL = 0xFFF2B01E;
     private static final int SCH_TRAIN_EDGE = 0xFFFFDC78;
     private static final int SCH_GUARD = 0xFFE84A50;
+    /** Yellow upright triangle below the track marking the ATP target stop point shown by the distance bar. */
+    private static final int SCH_TARGET_STOP = 0xFFFFC83C;
     /** Translucent green glow along the route covering the shortest stopping distance at the current speed. */
     private static final int SCH_STOP_BAND = 0x592BD889;
     /** Bright end bar marking where the safe-stop band ends (stopping point within range). */
@@ -541,11 +543,13 @@ public final class Cbtc {
      * planned route, dim side branches at turnouts, signal lamps (brass = diamond), preceding
      * trains as amber carriage rectangles at their true positions, and the red inverted triangle
      * marking the moving-block guard point behind the nearest preceding train and the green
-     * safe-stop band spanning the shortest stopping distance needed at the current speed. No
-     * distance text.
+     * safe-stop band spanning the shortest stopping distance needed at the current speed. The
+     * yellow upright triangle below the track marks the ATP stop point shown by the target
+     * distance bar. No distance text.
      */
     private static void renderSchematic(GuiGraphics graphics, int xPos, int yPos,
-                                        RouteSchematic schematic, double shortestStopM) {
+                                        RouteSchematic schematic, double shortestStopM,
+                                        double targetDistanceM) {
         int ox = xPos;
         int oy = yPos + SCHEMATIC_Y;
         graphics.fill(ox, oy, ox + 536, oy + SCHEMATIC_HEIGHT, SCH_BG);
@@ -653,7 +657,18 @@ public final class Cbtc {
             fillTriangle(graphics, cx - 5, tip - 9, cx + 5, tip - 9, cx, tip, SCH_GUARD);
         }
 
-        // 6) signals (normal = round lamp, brass/cross = diamond lamp), colour = current aspect
+        // 6) ATP target stop point from the distance bar: yellow upright triangle below the
+        // route line (mirrored layout of the signal/guard markers above the line).
+        if (Double.isFinite(targetDistanceM) && targetDistanceM >= 0.0
+                && targetDistanceM <= SCHEMATIC_RANGE_M) {
+            float tx = schematicX(targetDistanceM);
+            float ty = routeLaneY(tx, activeFork);
+            int cx = Math.round(ox + tx);
+            int tip = Math.round(oy + ty + 1);
+            fillTriangle(graphics, cx - 5, tip + 9, cx + 5, tip + 9, cx, tip, SCH_TARGET_STOP);
+        }
+
+        // 7) signals (normal = round lamp, brass/cross = diamond lamp), colour = current aspect
         for (RouteSchematic.SignalMark signal : schematic.signals) {
             float xs = schematicX(signal.distance);
             if (xs < SCHEMATIC_X0 || xs > SCHEMATIC_X1) continue;
