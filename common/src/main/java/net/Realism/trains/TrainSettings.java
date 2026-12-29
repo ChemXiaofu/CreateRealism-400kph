@@ -29,9 +29,10 @@ public class TrainSettings {
     /** Show the ahead track schematic strip under the CBTC DMI (off by default). */
     public boolean cbtcShowSchematic = false;
     /**
-     * AFB (automatic braking intervention) for native ETCS and PZB/LZB: brakes the train down
-     * to the lower of the yellow-diamond cruise speed and the signal speed limit (and applies
-     * a fixed limit while reversing). Off by default; cleared when the STM system is switched.
+     * AFB (automatic braking intervention), a global train function that stays engaged across
+     * control-system switches: the curve modes (ETCS, PZB/LZB, CBTC) brake down to the
+     * speed-distance curve and TVM430 applies maximum braking once its limit is exceeded.
+     * Below the 45 km/h release speed AFB does not brake. Off by default.
      */
     public boolean afbEnabled = false;
 

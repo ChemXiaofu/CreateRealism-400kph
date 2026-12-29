@@ -150,11 +150,17 @@ public class ETCS {
     private static final int TS_ACCEL_VALUE = 6;
     private static final int TS_AFB = 7;
 
-    /** Fixed maximum speed (km/h) AFB imposes while the train is reversing. */
-    public static final double AFB_REVERSE_LIMIT_KMH = 45.0;
-    // AFB caps (km/h) computed by applyAfb each server tick; NaN while AFB is not active.
-    private double afbCapForwardKmh = Double.NaN;
-    private double afbCapReverseKmh = Double.NaN;
+    /**
+     * AFB release speed (km/h). Below this speed AFB never brakes, so the driver can stop at
+     * a station or shunt past a red signal without the automatic brake interfering.
+     */
+    public static final double AFB_RELEASE_SPEED_KMH = 45.0;
+    /** Speed margin (km/h) above the braking target before AFB intervenes. */
+    private static final double AFB_TRIGGER_EPS_KMH = 0.01;
+    // AFB braking target (km/h) computed by applyAfb each server tick; NaN while AFB is not active.
+    private double afbCapKmh = Double.NaN;
+    /** True when the active mode uses TVM430 maximum-braking behaviour instead of curve following. */
+    private boolean afbMaxBrake = false;
     /** Set by clampAfbManualTarget when Create's control handler already applied this tick. */
     private boolean afbControlledThisTick = false;
 
@@ -329,8 +335,8 @@ public class ETCS {
 
     public void stop(){
         toUpdate = false;
-        afbCapForwardKmh = Double.NaN;
-        afbCapReverseKmh = Double.NaN;
+        afbCapKmh = Double.NaN;
+        afbMaxBrake = false;
         afbControlledThisTick = false;
         RNetworking.sendToServer(new ETCSStartStopPacket(toUpdate,train.id));
     }
@@ -616,7 +622,7 @@ public class ETCS {
         // Yellow diamond: cruise speed set by Create's scroll-wheel throttle, sitting on the
         // dial rim just outside the braking arc. Follows the mph/kmh preference of the dial.
         ETCStools.renderCruiseMarker(graphics, xPos + 145f, yPos + 124f,
-                cruiseMarkerKmh(activeStmMode()), RealismConfig.CLIENT.ETCSMPH.get());
+                ETCStools.cruiseSpeedKmh(train), RealismConfig.CLIENT.ETCSMPH.get());
         renderGuidanceCells(graphics, xPos, yPos);
         renderMessages(graphics, xPos, yPos);
         renderTargetPanel(graphics, posestack, xPos, yPos);
@@ -677,7 +683,7 @@ public class ETCS {
         // Yellow diamond: cruise speed (scroll-wheel throttle) on the shifted dial rim,
         // metric only; it stays visible alongside the red allowed-speed triangle.
         ETCStools.renderCruiseMarker(graphics, xPos + 145 + Lzb.DIAL_SHIFT, yPos + 124f,
-                cruiseMarkerKmh(activeStmMode()), false);
+                ETCStools.cruiseSpeedKmh(train), false);
         Lzb.render(graphics, Minecraft.getInstance().font, xPos, yPos, allowed, target, gLamp);
     }
 
@@ -706,7 +712,8 @@ public class ETCS {
 
     /**
      * TVM430 cab indication on the right-hand panel (one row of three digits, speed
-     * ladder 320..000). Overspeed only raises the audible warning, the mod never brakes.
+     * ladder 320..000). Overspeed raises the audible warning; with AFB engaged it also
+     * triggers maximum braking.
      */
     private void renderTvm430(GuiGraphics graphics, int xPos, int yPos) {
         double maxDecel = train.acceleration() * 2f * 400;
@@ -1370,20 +1377,14 @@ public class ETCS {
         if (!mode.isSelectable()) return;
         if (activeStmMode() != mode) {
             TrainSettings updated = currentTrainSettings().copy();
-            boolean afbWasOn = updated.afbEnabled;
             updated.stmMode = mode;
             // ATO is a CBTC function; switching to any other system drops back to manual.
             if (mode != StmMode.CBTC) updated.atoEnabled = false;
-            // AFB is only valid for the system it was engaged in: any system switch clears it.
-            updated.afbEnabled = false;
+            // AFB is a global train function and stays engaged across system switches.
             saveTrainSettings(updated);
             ETCSMessages.push("stm", ETCSMessages.Severity.INFO,
                     Component.translatable("realism.etcs.msg.stm_mode",
                             Component.translatable(mode.translationKey()).getString()).getString(), 4000);
-            if (afbWasOn) {
-                ETCSMessages.push("afb", ETCSMessages.Severity.WARNING,
-                        Component.translatable("realism.etcs.msg.afb_off_switch").getString(), 3000);
-            }
         }
         closeCbtcMenu();
         closeRouteSettings();
@@ -1441,80 +1442,96 @@ public class ETCS {
 
     // ------------------------------------------------------------------ AFB brake intervention
 
-    private static boolean afbModeSupported(StmMode mode) {
-        return mode != null && (mode == StmMode.OFF || mode.isPzbLzb());
-    }
-
-    private boolean isAfbEnabled() {
-        TrainSettings settings = currentTrainSettings();
-        return settings != null && settings.afbEnabled;
-    }
-
-    private boolean isAfbEngaged(StmMode mode) {
-        return afbModeSupported(mode) && isAfbEnabled();
-    }
-
     /**
-     * Cruise speed drawn by the yellow diamond. While AFB is engaged and the train is
-     * reversing, the fixed AFB reverse limit replaces the throttle cruise speed, so the
-     * diamond moves to that speed.
+     * Whether AFB may intervene in the given mode. AFB is a global train function (the
+     * setting is not cleared by system switches) and works in every control system:
+     * ETCS/native, PZB/LZB and CBTC follow the continuous speed-distance curve, while
+     * TVM430 uses its max-braking mode. While CBTC ATO is driving there is nothing for
+     * AFB to supervise, so it stays out of the way.
      */
-    private double cruiseMarkerKmh(StmMode mode) {
-        if (isAfbEngaged(mode) && backward) return AFB_REVERSE_LIMIT_KMH;
-        return ETCStools.cruiseSpeedKmh(train);
+    private boolean isAfbEngaged(StmMode mode) {
+        if (mode == null) return false;
+        TrainSettings settings = currentTrainSettings();
+        if (settings == null || !settings.afbEnabled) return false;
+        return !(mode == StmMode.CBTC && settings.atoEnabled);
     }
 
     /**
-     * AFB (automatic braking intervention) for native ETCS and PZB/LZB (server tick). AFB
-     * never accelerates: it only brakes when the current speed exceeds the lower of the
-     * yellow-diamond cruise speed and the supervised speed limit (a fixed 45 km/h while
-     * reversing). The cap is additionally limited to the speed from which Create's own
-     * braking can still stop before the stop target (same formula as ATO), because the
-     * displayed supervision curve assumes a higher deceleration than the one Create applies.
-     * When the limit rises again the caps rise but nothing accelerates the train: with the
-     * target distance clear the driver has to apply W to move off.
+     * AFB (automatic braking intervention), server tick. AFB never accelerates and never
+     * looks at the train's head/tail direction: it acts on |speed| only, which keeps it
+     * correct for multiple units whose driver switches ends.
+     * <p>
+     * ETCS / LZB / CBTC follow the continuous speed-distance curve: the braking target is
+     * the lower of the yellow-diamond cruise speed, the supervised speed limit and the
+     * speed from which Create's own braking can still stop before the stop target.
+     * TVM430 uses its curve as a trigger: once the speed is above the TVM limit, AFB
+     * applies maximum braking (twice the normal acceleration step) until the speed drops
+     * back to the limit.
+     * <p>
+     * In every mode the target is floored at {@link #AFB_RELEASE_SPEED_KMH}: below that
+     * speed AFB does not brake, so the driver can stop at a station or shunt past a red
+     * signal. AFB only brakes; when the limit rises again the driver has to apply W to
+     * move off.
      */
     private void applyAfb(StmMode activeMode) {
         if (train == null || !isAfbEngaged(activeMode)) {
-            afbCapForwardKmh = Double.NaN;
-            afbCapReverseKmh = Double.NaN;
+            afbCapKmh = Double.NaN;
+            afbMaxBrake = false;
             afbControlledThisTick = false;
             return;
         }
-        double limit = Math.max(0.0, speedLimit);
-        double reachable = atoReachableSpeedKmh(distanceToSignal);
-        double cruise = Math.max(0.0, ETCStools.cruiseSpeedKmh(train));
-        double forwardCap = Math.min(Math.min(cruise, limit), reachable);
-        double reverseCap = Math.min(Math.min(AFB_REVERSE_LIMIT_KMH, limit), reachable);
-        afbCapForwardKmh = Double.isFinite(forwardCap) ? Math.max(0.0, forwardCap) : 0.0;
-        afbCapReverseKmh = Double.isFinite(reverseCap) ? Math.max(0.0, reverseCap) : 0.0;
+        boolean tvm = activeMode == StmMode.STM_FRANCE;
+        double rawCap;
+        if (tvm) {
+            double lineLimit = Tvm430.currentLineLimitKmh(cachedSpeedLimits);
+            double maxDecel = train.acceleration() * 2f * 400;
+            double allowed = Double.isNaN(distanceToSignal)
+                    ? lineLimit : Tvm430.allowedSpeedKmh(distanceToSignal, maxDecel);
+            rawCap = Math.min(lineLimit, allowed);
+        } else {
+            double limit = Math.max(0.0, speedLimit);
+            double reachable = atoReachableSpeedKmh(distanceToSignal);
+            double cruise = Math.max(0.0, ETCStools.cruiseSpeedKmh(train));
+            rawCap = Math.min(Math.min(cruise, limit), reachable);
+        }
+        if (Double.isNaN(rawCap)) rawCap = AFB_RELEASE_SPEED_KMH;
+        double cap = Math.max(rawCap, AFB_RELEASE_SPEED_KMH);
+        afbCapKmh = cap;
+        afbMaxBrake = tvm;
 
-        double speed = train.speed;
-        if (!afbControlledThisTick && speed != 0.0) {
-            double cap = speed < 0.0 ? afbCapReverseKmh : afbCapForwardKmh;
-            if (Math.abs(speed) * 72.0 > cap + 1e-6) {
-                double dir = speed < 0.0 ? -1.0 : 1.0;
-                train.targetSpeed = cap / 72.0 * dir;
-                train.manualTick = true;
-                train.approachTargetSpeed(1);
-            }
+        double speedKmh = Math.abs(train.speed) * 72.0;
+        boolean overCap = speedKmh > cap + AFB_TRIGGER_EPS_KMH;
+        if (overCap && train.speed != 0.0 && (tvm || !afbControlledThisTick)) {
+            double dir = train.speed < 0.0 ? -1.0 : 1.0;
+            train.targetSpeed = cap / 72.0 * dir;
+            train.manualTick = true;
+            // TVM430 triggers maximum braking; the curve modes brake at the normal step.
+            train.approachTargetSpeed(tvm ? 2 : 1);
         }
         afbControlledThisTick = false;
     }
 
     /**
      * Clamps the manual target speed computed by Create's control handler just before it is
-     * applied. Without this, holding W (one acceleration step per tick in the level tick)
-     * and AFB braking (one deceleration step per tick in the train tick) would cancel out,
-     * and a train stopped at a red signal could creep away when W is held.
+     * applied. Without this, holding W and AFB braking would cancel out. For the curve modes
+     * the manual target is limited to the braking target and Create applies the brake step
+     * itself; for TVM430's max-braking mode the control step is neutralised here so that
+     * applyAfb can brake at the full rate in the train tick.
      */
     public void clampAfbManualTarget(Train target) {
         if (target == null) return;
-        StmMode mode = currentTrainSettingsFor(target).stmMode;
-        if (!toUpdate || !isAfbEngaged(mode)) return;
-        double cap = target.targetSpeed < 0.0 ? afbCapReverseKmh : afbCapForwardKmh;
+        TrainSettings settings = currentTrainSettingsFor(target);
+        if (settings == null || !settings.afbEnabled || !toUpdate) return;
+        StmMode mode = settings.stmMode;
+        if (mode == StmMode.CBTC && settings.atoEnabled) return;
+        double cap = afbCapKmh;
         if (Double.isNaN(cap)) return;
         double blocks = cap / 72.0;
+        if (afbMaxBrake && Math.abs(target.speed) * 72.0 > cap + AFB_TRIGGER_EPS_KMH) {
+            // Let applyAfb perform the full-rate braking in the train tick instead.
+            target.targetSpeed = target.speed;
+            return;
+        }
         if (target.targetSpeed > blocks) target.targetSpeed = blocks;
         else if (target.targetSpeed < -blocks) target.targetSpeed = -blocks;
         afbControlledThisTick = true;

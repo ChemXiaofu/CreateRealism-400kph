@@ -45,7 +45,6 @@
   "realism.gui.afb.off": "关",
   "realism.etcs.msg.afb_on": "AFB 制动介入已开启",
   "realism.etcs.msg.afb_off": "AFB 制动介入已关闭",
-  "realism.etcs.msg.afb_off_switch": "控制系统已切换，AFB 制动介入已关闭",
 
   "realism.button.confirm": "确定",
 
