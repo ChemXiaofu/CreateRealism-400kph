@@ -161,7 +161,7 @@ public class ETCS {
     private static final double AFB_TRIGGER_EPS_KMH = 0.01;
     // AFB braking target (km/h) computed by applyAfb each server tick; NaN while AFB is not active.
     private double afbCapKmh = Double.NaN;
-    /** True when the active mode uses TVM430 maximum-braking behaviour instead of curve following. */
+    /** True when the active mode uses trigger-type maximum braking (TVM430 and Hybrid L3). */
     private boolean afbMaxBrake = false;
     /** Set by clampAfbManualTarget when Create's control handler already applied this tick. */
     private boolean afbControlledThisTick = false;
@@ -1598,9 +1598,9 @@ public class ETCS {
     /**
      * Whether AFB may intervene in the given mode. AFB is a global train function (the
      * setting is not cleared by system switches) and works in every control system:
-     * ETCS/native, PZB/LZB and CBTC follow the continuous speed-distance curve, while
-     * TVM430 uses its max-braking mode. While CBTC ATO is driving there is nothing for
-     * AFB to supervise, so it stays out of the way.
+     * ETCS/LZB/CBTC follow the continuous speed-distance curve with a normal braking step,
+     * while TVM430 and ETCS Hybrid L3 use trigger-type maximum braking. While CBTC ATO is
+     * driving there is nothing for AFB to supervise, so it stays out of the way.
      */
     private boolean isAfbEngaged(StmMode mode) {
         if (mode == null) return false;
@@ -1617,9 +1617,13 @@ public class ETCS {
      * ETCS / LZB / CBTC follow the continuous speed-distance curve: the braking target is
      * the lower of the yellow-diamond cruise speed, the supervised speed limit and the
      * speed from which Create's own braking can still stop before the stop target.
-     * TVM430 uses its curve as a trigger: once the speed is above the TVM limit, AFB
-     * applies maximum braking (twice the normal acceleration step) until the speed drops
-     * back to the limit.
+     * TVM430 and ETCS Hybrid L3 use trigger-type supervision: once the speed is above the
+     * target, AFB applies maximum braking (twice the normal acceleration step) and only
+     * stops once the speed is back at the target. TVM430 takes the target from its line
+     * limit / ladder curve; L3 takes it from the ETCS displayed braking curve and the
+     * cruise speed. Riding the displayed curve with max braking (instead of a conservative
+     * Create-braking cap with a normal step) is what lets L3 use the tighter virtual-block
+     * stop targets.
      * <p>
      * In every mode the target is floored at {@link #AFB_RELEASE_SPEED_KMH}: below that
      * speed AFB does not brake, so the driver can stop at a station or shunt past a red
@@ -1634,6 +1638,8 @@ public class ETCS {
             return;
         }
         boolean tvm = activeMode == StmMode.STM_FRANCE;
+        boolean hybridL3 = isEtcsLevel3Active(activeMode);
+        boolean maxBrakeMode = tvm || hybridL3;
         double rawCap;
         if (tvm) {
             double lineLimit = Tvm430.currentLineLimitKmh(cachedSpeedLimits);
@@ -1641,6 +1647,10 @@ public class ETCS {
             double allowed = Double.isNaN(distanceToSignal)
                     ? lineLimit : Tvm430.allowedSpeedKmh(distanceToSignal, maxDecel);
             rawCap = Math.min(lineLimit, allowed);
+        } else if (hybridL3) {
+            double limit = Math.max(0.0, speedLimit);
+            double cruise = Math.max(0.0, ETCStools.cruiseSpeedKmh(train));
+            rawCap = Math.min(cruise, limit);
         } else {
             double limit = Math.max(0.0, speedLimit);
             double reachable = atoReachableSpeedKmh(distanceToSignal);
@@ -1650,16 +1660,16 @@ public class ETCS {
         if (Double.isNaN(rawCap)) rawCap = AFB_RELEASE_SPEED_KMH;
         double cap = Math.max(rawCap, AFB_RELEASE_SPEED_KMH);
         afbCapKmh = cap;
-        afbMaxBrake = tvm;
+        afbMaxBrake = maxBrakeMode;
 
         double speedKmh = Math.abs(train.speed) * 72.0;
         boolean overCap = speedKmh > cap + AFB_TRIGGER_EPS_KMH;
-        if (overCap && train.speed != 0.0 && (tvm || !afbControlledThisTick)) {
+        if (overCap && train.speed != 0.0 && (maxBrakeMode || !afbControlledThisTick)) {
             double dir = train.speed < 0.0 ? -1.0 : 1.0;
             train.targetSpeed = cap / 72.0 * dir;
             train.manualTick = true;
-            // TVM430 triggers maximum braking; the curve modes brake at the normal step.
-            train.approachTargetSpeed(tvm ? 2 : 1);
+            // Trigger-type modes brake at maximum rate; the curve modes use the normal step.
+            train.approachTargetSpeed(maxBrakeMode ? 2 : 1);
         }
         afbControlledThisTick = false;
     }
@@ -1668,8 +1678,10 @@ public class ETCS {
      * Clamps the manual target speed computed by Create's control handler just before it is
      * applied. Without this, holding W and AFB braking would cancel out. For the curve modes
      * the manual target is limited to the braking target and Create applies the brake step
-     * itself; for TVM430's max-braking mode the control step is neutralised here so that
-     * applyAfb can brake at the full rate in the train tick.
+     * itself. In the trigger-type modes (TVM430, Hybrid L3) the control step is neutralised
+     * only while the train is already over the target, so that applyAfb can brake at the full
+     * rate in the train tick; below the target the driver can still accelerate normally up to
+     * it (and never past it).
      */
     public void clampAfbManualTarget(Train target) {
         if (target == null) return;
@@ -1681,7 +1693,8 @@ public class ETCS {
         if (Double.isNaN(cap)) return;
         double blocks = cap / 72.0;
         if (afbMaxBrake && Math.abs(target.speed) * 72.0 > cap + AFB_TRIGGER_EPS_KMH) {
-            // Let applyAfb perform the full-rate braking in the train tick instead.
+            // Already over the target: neutralise the manual step and let applyAfb perform
+            // the full-rate braking in the train tick instead.
             target.targetSpeed = target.speed;
             return;
         }

@@ -341,6 +341,7 @@ public class ETCSGui extends DLWindow {
             switch (sk.mode) {
                 case SoftKey.MODE_CBTC_ONLY -> sk.setActive(cbtc);
                 case SoftKey.MODE_ETCS_ONLY -> sk.setActive(etcsNative);
+                case SoftKey.MODE_NOT_CBTC -> sk.setActive(!cbtc);
                 default -> sk.setActive(true);
             }
         }
@@ -539,8 +540,9 @@ public class ETCSGui extends DLWindow {
                 .ifPresent(id -> getWindowManager().closeModal(id));
     }
 
+    /** ETCS bezel key: hidden and click-through while CBTC draws its own screen and keys. */
     private SoftKey addSoftKey(double dmiX, double dmiY, double dmiW, double dmiH, String key, Runnable action) {
-        return addSoftKey(dmiX, dmiY, dmiW, dmiH, key, action, SoftKey.MODE_ALWAYS);
+        return addSoftKey(dmiX, dmiY, dmiW, dmiH, key, action, SoftKey.MODE_NOT_CBTC);
     }
 
     /** CBTC-only key: invisible and click-through while any ETCS/STM screen is active. */
@@ -574,6 +576,7 @@ public class ETCSGui extends DLWindow {
         static final int MODE_ALWAYS = 0;
         static final int MODE_CBTC_ONLY = 1;
         static final int MODE_ETCS_ONLY = 2;
+        static final int MODE_NOT_CBTC = 3;
 
         /** Key geometry in DMI texture units, refitted into window units by {@link #refit(double)}. */
         private final double dmiX, dmiY, dmiW, dmiH;
