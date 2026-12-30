@@ -19,6 +19,13 @@ public final class TrainSettingsLimits {
         sanitized.customAcceleration = Math.max(0, Math.min(maxCustomAcceleration(), acceleration));
         double margin = Double.isFinite(sanitized.cbtcMarginM) ? sanitized.cbtcMarginM : 0.0;
         sanitized.cbtcMarginM = Math.max(0, Math.min(MovingBlock.MAX_MARGIN_M, margin));
+        // ETCS L3 only exists in native ETCS and cannot be used without AFB brake intervention.
+        if (sanitized.stmMode != StmMode.OFF) {
+            sanitized.etcsLevel3 = false;
+        }
+        if (sanitized.etcsLevel3 && !sanitized.afbEnabled) {
+            sanitized.etcsLevel3 = false;
+        }
         return sanitized;
     }
 }

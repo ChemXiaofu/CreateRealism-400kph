@@ -45,6 +45,12 @@
   "realism.gui.afb.off": "OFF",
   "realism.etcs.msg.afb_on": "AFB brake intervention enabled",
   "realism.etcs.msg.afb_off": "AFB brake intervention disabled",
+  "realism.etcs.msg.afb_locked_l3": "AFB cannot be switched off in ETCS L3",
+  "realism.etcs.msg.level2_propose": "Press confirm to return to ETCS L2 (10 s)",
+  "realism.etcs.msg.level3_propose": "Press confirm to engage ETCS L3 (10 s)",
+  "realism.etcs.msg.level3_on": "ETCS L3 engaged",
+  "realism.etcs.msg.level3_on_afb": "ETCS L3 engaged, AFB brake intervention enabled",
+  "realism.etcs.msg.level3_off": "ETCS L2 engaged",
 
   "realism.button.confirm": "Confirm",
 
@@ -89,6 +95,7 @@
   "realism.gui.etcs.key.scroll_up": "Older Message",
   "realism.gui.etcs.key.scroll_down": "Newer Message",
   "realism.gui.etcs.key.speed_unit": "Switch Speed Unit",
+  "realism.gui.etcs.key.level": "Switch ETCS Level (L2/L3)",
 
   "key.realism.etcs_screen": "Open ETCS Display",
   "key.categories.realism": "Create: Realism",

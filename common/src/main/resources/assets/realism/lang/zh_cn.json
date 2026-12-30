@@ -45,6 +45,12 @@
   "realism.gui.afb.off": "关",
   "realism.etcs.msg.afb_on": "AFB 制动介入已开启",
   "realism.etcs.msg.afb_off": "AFB 制动介入已关闭",
+  "realism.etcs.msg.afb_locked_l3": "ETCS L3 下无法关闭 AFB 制动介入",
+  "realism.etcs.msg.level2_propose": "点击确认键退回 ETCS L2（10 秒内有效）",
+  "realism.etcs.msg.level3_propose": "点击确认键切入 ETCS L3（10 秒内有效）",
+  "realism.etcs.msg.level3_on": "已切换至 ETCS L3",
+  "realism.etcs.msg.level3_on_afb": "已切换至 ETCS L3，AFB 制动介入已自动开启",
+  "realism.etcs.msg.level3_off": "已退回 ETCS L2",
 
   "realism.button.confirm": "确定",
 
@@ -85,6 +91,7 @@
   "realism.gui.etcs.key.scroll_up": "上一条信息",
   "realism.gui.etcs.key.scroll_down": "下一条信息",
   "realism.gui.etcs.key.speed_unit": "公制/英制切换",
+  "realism.gui.etcs.key.level": "ETCS 等级切换 (L2/L3)",
   "key.realism.etcs_screen": "开启ETCS显示",
   "key.categories.realism": "Create: Realism",
 

@@ -13,5 +13,7 @@ public class ForgeConfigRegistration {
                 ModConfig.Type.COMMON, RealismConfig.COMMON_SPEC, RealismMod.MOD_ID + "-common.toml");
         ModLoadingContext.get().registerConfig(
                 ModConfig.Type.CLIENT, RealismConfig.CLIENT_SPEC, RealismMod.MOD_ID + "-client.toml");
+        ModLoadingContext.get().registerConfig(
+                ModConfig.Type.SERVER, RealismConfig.SERVER_SPEC, RealismMod.MOD_ID + "-server.toml");
     }
 }

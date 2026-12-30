@@ -104,7 +104,11 @@ public abstract class TrainMixin implements ITrainInterface {
         }
         if (tag.contains("trainSettings")) {
             CompoundTag tiltTag = tag.getCompound("trainSettings");
-            ((ITrainInterface)original).realism$setSettings(TrainSettings.fromNBT(tiltTag));
+            TrainSettings loaded = TrainSettings.fromNBT(tiltTag);
+            // ETCS L3 is session state only: every load starts in L2 and the driver has to
+            // switch level manually.
+            loaded.etcsLevel3 = false;
+            ((ITrainInterface)original).realism$setSettings(loaded);
             RNetworking.sendToAll(new TrainSettingsUpdatePacket(((ITrainInterface)original).realism$getSettings(), original.id));
         }
 

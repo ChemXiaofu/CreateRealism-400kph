@@ -103,6 +103,7 @@ public class ETCSGui extends DLWindow {
             if (etcs != null) {
                 etcs.closeRouteSettings();
                 etcs.closeCbtcMenu();
+                etcs.cancelLevel3Pending();
             }
         }
         openInstance = false;
@@ -203,6 +204,7 @@ public class ETCSGui extends DLWindow {
             if (etcs != null) {
                 etcs.closeRouteSettings();
                 etcs.closeCbtcMenu();
+                etcs.cancelLevel3Pending();
             }
             return false;
         });
@@ -243,6 +245,8 @@ public class ETCSGui extends DLWindow {
                 if (acceptEnterKey(e.keyCode())) return true;
                 return false;
             }
+            // Pending ETCS level switch: confirm key applies it inside the 10 second window.
+            if (etcs != null && etcs.isLevel3ConfirmPending() && acceptEnterKey(e.keyCode())) return true;
             long now = System.currentTimeMillis();
             if (e.keyCode() == GLFW.GLFW_KEY_EQUAL || e.keyCode() == GLFW.GLFW_KEY_KP_ADD) {
                 if (now - lastZoomKeyTime >= ZOOM_KEY_COOLDOWN_MS) {
@@ -292,10 +296,18 @@ public class ETCSGui extends DLWindow {
         addSoftKey(243, 289, 34, 33, "scroll_up", () -> scrollMessages(1));
         addSoftKey(243, 322, 34, 31, "scroll_down", () -> scrollMessages(-1));
         // Fifth key at the bottom of the right column: accept / enter.
-        addSoftKey(493, 288, 30, 41, "enter", this::menuAccept);
+        SoftKey enterKey = addSoftKey(493, 288, 30, 41, "enter", this::menuAccept);
+        // Yellow frame on the confirm key while an ETCS level switch waits for confirmation.
+        enterKey.setHighlight(() -> {
+            ETCS etcs = etcs();
+            return etcs != null && etcs.isLevel3ConfirmPending();
+        });
         // Speedometer unit label (kph/mph): the hit zone is the whole DMI cell (x10-60,
         // y215-244) around the small label, so hover highlights the full button box.
         addSoftKey(10, 215, 50, 30, "speed_unit", this::toggleSpeedUnit);
+        // ETCS level marker (level cell x11-59, y245-281): L2 <-> Hybrid L3 proposal. Only
+        // active in native ETCS, where the level cell is shown.
+        addEtcsSoftKey(11, 245, 49, 37, "level", this::toggleEtcsLevel);
 
         // CBTC has its own screen and its own bottom menu bar (drawn by Cbtc), so its hit zones
         // replace the ETCS bezel keys above while the train is in CBTC mode.
@@ -322,9 +334,15 @@ public class ETCSGui extends DLWindow {
     /** Shows the ETCS bezel keys or the CBTC bar keys, depending on the active control system. */
     private void refreshSoftKeyModes() {
         ETCS etcs = etcs();
-        boolean cbtc = etcs != null && etcs.getActiveStmMode() == StmMode.CBTC;
+        StmMode mode = etcs != null ? etcs.getActiveStmMode() : null;
+        boolean cbtc = mode == StmMode.CBTC;
+        boolean etcsNative = mode != null && mode.isEtcs();
         for (SoftKey sk : softKeys) {
-            sk.setActive(sk.cbtcOnly == cbtc);
+            switch (sk.mode) {
+                case SoftKey.MODE_CBTC_ONLY -> sk.setActive(cbtc);
+                case SoftKey.MODE_ETCS_ONLY -> sk.setActive(etcsNative);
+                default -> sk.setActive(true);
+            }
         }
     }
 
@@ -434,6 +452,11 @@ public class ETCSGui extends DLWindow {
             ETCSsounds.playBeepSound();
             return;
         }
+        // No menu open: a pending ETCS level switch is confirmed with this key.
+        if (!etcs.isRouteSettingsOpen() && etcs.confirmLevel3Pending()) {
+            ETCSsounds.playBeepSound();
+            return;
+        }
         if (!etcs.isRouteSettingsOpen()) return;
         etcs.routeSettingsAccept();
         ETCSsounds.playBeepSound();
@@ -487,6 +510,14 @@ public class ETCSGui extends DLWindow {
         ETCSsounds.playBeepSound();
     }
 
+    /** ETCS level marker: propose switching between L2 and Hybrid L3; the confirm key applies it. */
+    private void toggleEtcsLevel() {
+        ETCS etcs = etcs();
+        if (etcs == null) return;
+        etcs.proposeEtcsLevel3Toggle();
+        ETCSsounds.playBeepSound();
+    }
+
     /** Wrench key: the train settings live in the same right-hand DMI panel. */
     private void openTrainSettings() {
         ETCS etcs = etcs();
@@ -509,18 +540,24 @@ public class ETCSGui extends DLWindow {
     }
 
     private SoftKey addSoftKey(double dmiX, double dmiY, double dmiW, double dmiH, String key, Runnable action) {
-        return addSoftKey(dmiX, dmiY, dmiW, dmiH, key, action, false);
+        return addSoftKey(dmiX, dmiY, dmiW, dmiH, key, action, SoftKey.MODE_ALWAYS);
     }
 
     /** CBTC-only key: invisible and click-through while any ETCS/STM screen is active. */
     private SoftKey addCbtcSoftKey(double dmiX, double dmiY, double dmiW, double dmiH, String key,
                                    Runnable action) {
-        return addSoftKey(dmiX, dmiY, dmiW, dmiH, key, action, true);
+        return addSoftKey(dmiX, dmiY, dmiW, dmiH, key, action, SoftKey.MODE_CBTC_ONLY);
+    }
+
+    /** ETCS-only key: invisible and click-through while any STM / CBTC screen is active. */
+    private SoftKey addEtcsSoftKey(double dmiX, double dmiY, double dmiW, double dmiH, String key,
+                                   Runnable action) {
+        return addSoftKey(dmiX, dmiY, dmiW, dmiH, key, action, SoftKey.MODE_ETCS_ONLY);
     }
 
     private SoftKey addSoftKey(double dmiX, double dmiY, double dmiW, double dmiH, String key,
-                               Runnable action, boolean cbtcOnly) {
-        SoftKey k = new SoftKey(dmiX, dmiY, dmiW, dmiH, action, key, cbtcOnly);
+                               Runnable action, int mode) {
+        SoftKey k = new SoftKey(dmiX, dmiY, dmiW, dmiH, action, key, mode);
         k.refit(focusedScale);
         addComponent(k);
         softKeys.add(k);
@@ -534,22 +571,28 @@ public class ETCSGui extends DLWindow {
      */
     private static class SoftKey extends DLGuiComponent {
 
+        static final int MODE_ALWAYS = 0;
+        static final int MODE_CBTC_ONLY = 1;
+        static final int MODE_ETCS_ONLY = 2;
+
         /** Key geometry in DMI texture units, refitted into window units by {@link #refit(double)}. */
         private final double dmiX, dmiY, dmiW, dmiH;
         private final Runnable action;
-        private final boolean cbtcOnly;
+        private final int mode;
         private boolean active = true;
         private long pressedUntil = 0;
+        /** Optional persistent highlight (amber frame), e.g. the confirm key while a switch waits. */
+        private java.util.function.BooleanSupplier highlight;
 
         SoftKey(double dmiX, double dmiY, double dmiW, double dmiH, Runnable action, String key,
-                boolean cbtcOnly) {
+                int mode) {
             super(0, 0, (int) (dmiW), (int) (dmiH));
             this.dmiX = dmiX;
             this.dmiY = dmiY;
             this.dmiW = dmiW;
             this.dmiH = dmiH;
             this.action = action;
-            this.cbtcOnly = cbtcOnly;
+            this.mode = mode;
             tooltip.set(new DLTooltip(
                     List.of(TextUtils.text(Component.translatable("realism.gui.etcs.key." + key).getString())), 160));
             addEventListener(DLGuiStandardEvents.ClickEvent.class, (src, e) -> {
@@ -564,6 +607,10 @@ public class ETCSGui extends DLWindow {
             if (!active) return;
             setPosition(BEZEL + (int) Math.floor(dmiX * scale), BEZEL + (int) Math.floor(dmiY * scale));
             setSize((int) Math.ceil(dmiW * scale), (int) Math.ceil(dmiH * scale));
+        }
+
+        void setHighlight(java.util.function.BooleanSupplier highlight) {
+            this.highlight = highlight;
         }
 
         /** Moves an inactive key out of the window so it neither draws nor captures clicks. */
@@ -589,6 +636,7 @@ public class ETCSGui extends DLWindow {
         public void renderMainLayer(DLGuiGraphics graphics, double mouseX, double mouseY, Rectangle renderBounds) {
             if (!active) return;
             boolean isPressed = System.currentTimeMillis() < pressedUntil;
+            boolean forcedHighlight = highlight != null && highlight.getAsBoolean();
             if (hovered()) {
                 int alpha = isPressed ? 0x40 : 0x22;
                 DLColor tint = DLColor.fromInt((alpha << 24) | (AMBER & 0xFFFFFF));
@@ -596,11 +644,22 @@ public class ETCSGui extends DLWindow {
             } else if (isPressed) {
                 GuiUtils.fill(graphics, 0, 0, width(), height(), DLColor.fromInt((0x30 << 24) | (AMBER & 0xFFFFFF)));
             }
+            if (forcedHighlight) {
+                GuiUtils.fill(graphics, 0, 0, width(), height(), DLColor.fromInt((0x18 << 24) | (AMBER & 0xFFFFFF)));
+            }
             if (hovered() || isPressed) {
                 GuiUtils.fill(graphics, 0, 0, width(), 1, DLColor.fromInt(AMBER));
                 GuiUtils.fill(graphics, 0, height() - 1, width(), 1, DLColor.fromInt(AMBER));
                 GuiUtils.fill(graphics, 0, 0, 1, height(), DLColor.fromInt(AMBER));
                 GuiUtils.fill(graphics, width() - 1, 0, 1, height(), DLColor.fromInt(AMBER));
+            }
+            if (forcedHighlight) {
+                // Thicker amber frame: the key has to be confirmed within the switch window.
+                int t = 2;
+                GuiUtils.fill(graphics, 0, 0, width(), t, DLColor.fromInt(AMBER));
+                GuiUtils.fill(graphics, 0, height() - t, width(), t, DLColor.fromInt(AMBER));
+                GuiUtils.fill(graphics, 0, 0, t, height(), DLColor.fromInt(AMBER));
+                GuiUtils.fill(graphics, width() - t, 0, t, height(), DLColor.fromInt(AMBER));
             }
         }
     }

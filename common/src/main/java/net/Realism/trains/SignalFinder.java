@@ -71,22 +71,39 @@ public class SignalFinder {
      * Same scan with the near-signal skip controlled by the caller. The legacy scan ignores
      * signals closer than 5 m once the train is faster than 0.2 blocks/tick, so a driver passing
      * a red signal at speed does not get a zero target in the last metres. That rule must stay
-     * off in CBTC: the stop target is the red signal itself in quasi-moving block, and dropping
-     * it at 5 m makes the scan jump to the next target (or the end of the track) while the train
-     * is still moving faster than 0.2 blocks/tick - ATO then loses its target and drives through
-     * the signal. Keeping the signal lets the ATO braking cap bring the train to a stop just
-     * before it.
+     * off whenever the signal itself is the stop target (CBTC quasi-moving block, ETCS Hybrid
+     * L3): dropping it at 5 m makes the scan jump to the next target (or the end of the track)
+     * while the train is still moving faster than 0.2 blocks/tick - the driver then loses the
+     * target and drives through the signal.
      */
     public static SignalScanResult scanAheadForSignals(Train train, double maxDistance, boolean isMovingBackward,
                                                        RouteGuidance guidance, boolean movingBlock,
-                                                       boolean cbtc) {
+                                                       boolean strictSignals) {
+        return scanAheadForSignals(train, maxDistance, isMovingBackward, guidance, movingBlock,
+                strictSignals, 0.0);
+    }
+
+    /**
+     * Full scan variant. A positive {@code hybridVssM} enables ETCS Hybrid Level 3, which keeps
+     * the fixed-block scan except that a signal occupied <em>only</em> by another train does
+     * not end the scan: the scan continues past it up to the next signal and the stop target
+     * becomes the start of the first virtual sub-section ({@code hybridVssM} long, anchored at
+     * the signal) occupied by the preceding train. Forced-red signals, reservation conflicts,
+     * cross signals and the signals they chain keep the fixed-block behaviour.
+     */
+    public static SignalScanResult scanAheadForSignals(Train train, double maxDistance, boolean isMovingBackward,
+                                                       RouteGuidance guidance, boolean movingBlock,
+                                                       boolean strictSignals, double hybridVssM) {
         SignalScanResult result = new SignalScanResult();
 
         if (train.graph == null)
             return result;
 
+        final HybridL3.Scout hybridScout = !movingBlock && hybridVssM > 0.0
+                ? new HybridL3.Scout(train, hybridVssM) : null;
         // Create a signal scout starting at appropriate point based on direction
-        TravellingPoint scout = movingBlock ? new MovingBlock.Scout(train) : new TravellingPoint();
+        TravellingPoint scout = movingBlock ? new MovingBlock.Scout(train)
+                : (hybridScout != null ? hybridScout : new TravellingPoint());
         TravellingPoint startPoint;
 
         if (isMovingBackward) {
@@ -157,9 +174,17 @@ public class SignalFinder {
                     if (!(bond instanceof SignalBoundary signal))
                         return false;
 
-                    // Skip signals the train is already right on top of, except in CBTC where
-                    // the signal itself is the stop target in quasi-moving block.
-                    if (!cbtc && train.speed > 0.2 && distance < 5) {
+                    // Hybrid L3: once a purely train-occupied signal started a refinement, the
+                    // scan runs on only to find the blocking train. Reaching the next signal
+                    // first means that train is not on our path; keep the anchor signal target.
+                    if (hybridScout != null && hybridScout.isRefining()) {
+                        hybridScout.markLost();
+                        return true;
+                    }
+
+                    // Skip signals the train is already right on top of, except where the
+                    // signal itself is the stop target (CBTC quasi-moving block, Hybrid L3).
+                    if (!strictSignals && train.speed > 0.2 && distance < 5) {
                         return false;
                     }
 
@@ -187,6 +212,14 @@ public class SignalFinder {
                             crossSignalDistanceTracker.setValue(distance);
                         }
                         if (occupied) {
+                            // Hybrid L3: a block occupied only by another train does not end
+                            // the scan - keep scanning to refine the stop target into a
+                            // virtual sub-section boundary inside that block.
+                            if (hybridScout != null && !crossSignal
+                                    && isOccupiedByTrainsOnly(train, signalEdgeGroup, forcedRed, guidance)) {
+                                hybridScout.beginRefining(distance);
+                                return false;
+                            }
                             result.addSignal(signal, distance, primary, occupied, crossSignal, entering);
                             return !crossSignal; // Stop at blocked entry signal
                         }
@@ -242,6 +275,11 @@ public class SignalFinder {
                 }
                 stopDistance = movingScout.blockedByTrain() ? target : Math.min(stopDistance, target);
             }
+        } else if (hybridScout != null && hybridScout.hasAnchor()) {
+            // Hybrid L3: the stop target is the start of the first virtual sub-section
+            // occupied by the preceding train, or the anchor signal when the train was not
+            // found before the next signal (falls back to fixed-block behaviour).
+            stopDistance = Math.min(stopDistance, hybridScout.stopDistanceFromStart());
         }
         if (stopDistance < actualMaxDistance - 0.1){
             // Track ended before maxDistance - add artificial red signal at track end
@@ -320,6 +358,35 @@ public class SignalFinder {
                 if (other != train)
                     return true;
             }
+        }
+        return false;
+    }
+
+    /**
+     * True when this block is occupied because another train is physically inside it and for
+     * no other reason: no forced-red signal, not because a train holds an intersecting
+     * (junction / crossing) block, and no foreign reservation on an intersecting block. Only
+     * this kind of occupancy may be refined into virtual sub-sections by Hybrid L3; forced
+     * red, route conflicts, cross signals and intersecting occupancies keep the fixed-block
+     * stop target.
+     */
+    private static boolean isOccupiedByTrainsOnly(Train train, SignalEdgeGroup group, boolean forcedRed,
+                                                  RouteGuidance guidance) {
+        if (forcedRed || group == null) return false;
+        if (!hasOtherTrain(group, train)) return false;
+        for (SignalEdgeGroup intersecting : group.intersectingResolved) {
+            if (intersecting == group) continue;
+            boolean ownReservation = guidance != null && guidance.reservedGroups.contains(intersecting.id);
+            if (!ownReservation && intersecting.reserved != null) return false;
+            if (hasOtherTrain(intersecting, train)) return false;
+        }
+        return true;
+    }
+
+    private static boolean hasOtherTrain(SignalEdgeGroup group, Train train) {
+        if (group.trains == null || group.trains.isEmpty()) return false;
+        for (Train other : group.trains) {
+            if (other != null && other != train) return true;
         }
         return false;
     }

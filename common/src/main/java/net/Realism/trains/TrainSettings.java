@@ -35,6 +35,14 @@ public class TrainSettings {
      * Below the 45 km/h release speed AFB does not brake. Off by default.
      */
     public boolean afbEnabled = false;
+    /**
+     * ETCS Hybrid Level 3: a block occupied only by another train is split into virtual
+     * sub-sections of the server-configured VSS length. Session state only: it is carried in
+     * sync packets but every train load starts in L2, so the driver has to switch to L3
+     * manually. Requires AFB brake intervention and native ETCS (no STM); clearing either
+     * leaves L3 automatically.
+     */
+    public boolean etcsLevel3 = false;
 
     public double customAcceleration = 1.0;
 
@@ -61,6 +69,7 @@ public class TrainSettings {
         copy.cbtcMarginM = cbtcMarginM;
         copy.cbtcShowSchematic = cbtcShowSchematic;
         copy.afbEnabled = afbEnabled;
+        copy.etcsLevel3 = etcsLevel3;
         copy.customAcceleration = customAcceleration;
         copy.customMaxTilt = customMaxTilt;
         copy.customMinSpeed = customMinSpeed;
@@ -119,6 +128,7 @@ public class TrainSettings {
         tag.putDouble("CbtcMarginM", this.cbtcMarginM);
         tag.putBoolean("CbtcShowSchematic", this.cbtcShowSchematic);
         tag.putBoolean("AfbEnabled", this.afbEnabled);
+        tag.putBoolean("EtcsLevel3", this.etcsLevel3);
         tag.putDouble("CustomAcceleration", this.customAcceleration);
         tag.putFloat("CustomMaxTilt", this.customMaxTilt);
         tag.putDouble("CustomMinSpeed", this.customMinSpeed);
@@ -137,6 +147,7 @@ public class TrainSettings {
         settings.cbtcMarginM = tag.getDouble("CbtcMarginM");
         settings.cbtcShowSchematic = tag.contains("CbtcShowSchematic") && tag.getBoolean("CbtcShowSchematic");
         settings.afbEnabled = tag.contains("AfbEnabled") && tag.getBoolean("AfbEnabled");
+        settings.etcsLevel3 = tag.contains("EtcsLevel3") && tag.getBoolean("EtcsLevel3");
         settings.customAcceleration = tag.getDouble("CustomAcceleration");
         settings.customMaxTilt = tag.getFloat("CustomMaxTilt");
         settings.customMinSpeed = tag.getDouble("CustomMinSpeed");

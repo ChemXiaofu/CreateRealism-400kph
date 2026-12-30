@@ -13,5 +13,7 @@ public class FabricConfigRegistration {
                 RealismMod.MOD_ID, ModConfig.Type.COMMON, RealismConfig.COMMON_SPEC);
         ForgeConfigRegistry.INSTANCE.register(
                 RealismMod.MOD_ID, ModConfig.Type.CLIENT, RealismConfig.CLIENT_SPEC);
+        ForgeConfigRegistry.INSTANCE.register(
+                RealismMod.MOD_ID, ModConfig.Type.SERVER, RealismConfig.SERVER_SPEC);
     }
 }

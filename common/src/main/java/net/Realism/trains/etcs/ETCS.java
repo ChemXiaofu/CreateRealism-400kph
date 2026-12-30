@@ -70,6 +70,8 @@ public class ETCS {
 
     private int curvedropping;
     private int diffrenceCounter = 0;
+    /** Last tick's ETCS Hybrid L3 state, used to reset the scan debounce on level changes. */
+    private boolean hybridL3WasActive = false;
     private int zoom = 1;
     // Flag to trigger info sound when a new route is detected
     private boolean pendingBeepSound = false;
@@ -169,6 +171,13 @@ public class ETCS {
     private long lastKeyPressTime = 0;
     private static final long KEY_COOLDOWN_MS = 300;
 
+    // ETCS level switch (L2 <-> Hybrid L3): the level marker proposes the change, the confirm
+    // key has to be pressed within this window, otherwise nothing happens.
+    private static final long LEVEL3_CONFIRM_WINDOW_MS = 10_000L;
+    private boolean level3ConfirmPending = false;
+    private boolean level3ConfirmTarget = false;
+    private long level3ConfirmDeadlineMs = 0L;
+
     private int trackspeedlimit = 400;
     public ETCS(Train train) {
         this.train = train;
@@ -237,20 +246,38 @@ public class ETCS {
         boolean cbtcMode = activeMode == StmMode.CBTC;
         // CBTC moving block: stop targets follow other trains instead of fixed block boundaries.
         boolean cbtcMovingBlock = cbtcMode && isCbtcMovingBlockEnabled();
+        // ETCS Hybrid L3: a block occupied only by another train is refined into virtual
+        // sub-sections of the configured VSS length (see HybridL3 / SignalFinder).
+        boolean hybridL3 = isEtcsLevel3Active(activeMode);
+        double hybridVss = hybridL3 ? RealismConfig.etcsVssLengthM() : 0.0;
+        // Engaging / leaving L3 changes the scan semantics; drop the debounce history so the
+        // first L3 (or L2) scan is not held back as a spurious target jump.
+        if (hybridL3 != hybridL3WasActive) {
+            hybridL3WasActive = hybridL3;
+            previousSignalScanResult = null;
+            diffrenceCounter = 0;
+        }
         double scanRange = 4000.0 / zoom;
         if (activeMode.isPzbLzb()) {
             scanRange = Math.max(scanRange, Lzb.MAX_DISTANCE_M);
         }
-        // CBTC keeps red signals within 5 m as stop targets (quasi-moving block depends on
-        // them; dropping the target there made ATO run through the signal).
+        if (hybridL3) {
+            scanRange = Math.max(scanRange, level3ScanRangeM());
+        }
+        // Keep red signals within 5 m as stop targets wherever the signal itself is the stop
+        // target (CBTC quasi-moving block and ETCS Hybrid L3).
+        boolean strictSignals = cbtcMode || hybridL3;
         SignalScanResult s = guidance != null
-                ? SignalFinder.scanAheadForSignals(train, scanRange, backward, guidance, cbtcMovingBlock, cbtcMode)
-                : SignalFinder.scanAheadForSignals(train, scanRange, backward, null, cbtcMovingBlock, cbtcMode);
+                ? SignalFinder.scanAheadForSignals(train, scanRange, backward, guidance, cbtcMovingBlock, strictSignals, hybridVss)
+                : SignalFinder.scanAheadForSignals(train, scanRange, backward, null, cbtcMovingBlock, strictSignals, hybridVss);
 
         // Logic to decide whether to use previous scan result
         if (previousSignalScanResult != null) {
             if (diffrenceCounter<10){
-            if (((Math.abs(s.getDistanceToClosestOccupiedSignal() - previousSignalScanResult.getDistanceToClosestOccupiedSignal()) > 30)
+            // Hybrid L3 advances the stop target one virtual sub-section at a time when the
+            // preceding train clears a section, so one VSS step must not be filtered out.
+            double jumpThreshold = hybridL3 ? hybridVss + 1.0 : 30.0;
+            if (((Math.abs(s.getDistanceToClosestOccupiedSignal() - previousSignalScanResult.getDistanceToClosestOccupiedSignal()) > jumpThreshold)
                     && backward == previousBackward)) {
 
                 diffrenceCounter += 1;
@@ -338,6 +365,7 @@ public class ETCS {
         afbCapKmh = Double.NaN;
         afbMaxBrake = false;
         afbControlledThisTick = false;
+        cancelLevel3Pending();
         RNetworking.sendToServer(new ETCSStartStopPacket(toUpdate,train.id));
     }
     /**
@@ -375,6 +403,8 @@ public class ETCS {
      * (536x401); the pose is scaled by {@code scaleFactor} inside.
      */
     private void renderDMI(GuiGraphics graphics, int xPos, int yPos, double ScaleFactor) {
+        // Expire a level switch proposal whose 10 second window has passed.
+        if (level3ConfirmPending) isLevel3ConfirmPending();
         // Load the most current data before rendering
         PoseStack posestack = graphics.pose();
         posestack.pushPose();
@@ -614,6 +644,9 @@ public class ETCS {
 
     /** Native ETCS DMI elements (STM OFF). */
     private void renderEtcsModeElements(GuiGraphics graphics, PoseStack posestack, int xPos, int yPos, int zoom) {
+        if (isEtcsLevel3Active(StmMode.OFF)) {
+            renderEtcsLevel3Cell(graphics, xPos, yPos);
+        }
         if (!routeSettingsOpen) {
             renderOverviewItems(graphics, xPos, yPos, zoom);
             renderTurnMarkers(graphics, xPos, yPos, zoom);
@@ -626,6 +659,19 @@ public class ETCS {
         renderGuidanceCells(graphics, xPos, yPos);
         renderMessages(graphics, xPos, yPos);
         renderTargetPanel(graphics, posestack, xPos, yPos);
+    }
+
+    /**
+     * ETCS Hybrid L3 level indication: blanks the "2" and white bar baked into the bezel
+     * texture and draws "3" with the same bar in the level cell (texture x11-59, y245-281).
+     */
+    private void renderEtcsLevel3Cell(GuiGraphics graphics, int xPos, int yPos) {
+        graphics.fill(xPos + 11, yPos + 245, xPos + 60, yPos + 282, DMI_BG);
+        graphics.fill(xPos + 13, yPos + 261, xPos + 50, yPos + 268, 0xFFF2F2FA);
+        Font font = Minecraft.getInstance().font;
+        String digit = "3";
+        int x = Math.round(31f - font.width(digit) / 2f);
+        graphics.drawString(font, digit, xPos + x, yPos + 252, 0xFFF2F2FA, false);
     }
 
     /**
@@ -1066,6 +1112,7 @@ public class ETCS {
 
     /** Opens the in-DMI route guidance settings, replacing the route overview. */
     public void openRouteSettings() {
+        cancelLevel3Pending();
         closeCbtcMenu();
         routeSettingsOpen = true;
         routeSettingsPage = 0;
@@ -1074,6 +1121,7 @@ public class ETCS {
 
     /** Opens the train settings page in the same right-hand panel as route guidance. */
     public void openTrainSettingsPage() {
+        cancelLevel3Pending();
         closeCbtcMenu();
         TrainSettings current = currentTrainSettings();
         trainSettingsDraft = current != null ? current.copy() : new TrainSettings();
@@ -1085,6 +1133,7 @@ public class ETCS {
 
     /** Opens the STM / train control system switch page, highlighting the active mode. */
     public void openStmSettingsPage() {
+        cancelLevel3Pending();
         closeCbtcMenu();
         routeSettingsOpen = true;
         routeSettingsPage = STM_PAGE;
@@ -1299,11 +1348,19 @@ public class ETCS {
                 saveTrainSettings(trainSettingsDraft);
             }
             case TS_AFB -> {
-                trainSettingsDraft.afbEnabled = !trainSettingsDraft.afbEnabled;
-                saveTrainSettings(trainSettingsDraft);
-                ETCSMessages.push("afb", ETCSMessages.Severity.INFO,
-                        Component.translatable(trainSettingsDraft.afbEnabled
-                                ? "realism.etcs.msg.afb_on" : "realism.etcs.msg.afb_off").getString(), 3000);
+                // ETCS L3 cannot run without AFB brake intervention: refuse to switch it off.
+                boolean l3Active = activeStmMode().isEtcs()
+                        && (trainSettingsDraft.etcsLevel3 || isEtcsLevel3Active(StmMode.OFF));
+                if (l3Active && trainSettingsDraft.afbEnabled) {
+                    ETCSMessages.push("afb", ETCSMessages.Severity.WARNING,
+                            Component.translatable("realism.etcs.msg.afb_locked_l3").getString(), 3000);
+                } else {
+                    trainSettingsDraft.afbEnabled = !trainSettingsDraft.afbEnabled;
+                    saveTrainSettings(trainSettingsDraft);
+                    ETCSMessages.push("afb", ETCSMessages.Severity.INFO,
+                            Component.translatable(trainSettingsDraft.afbEnabled
+                                    ? "realism.etcs.msg.afb_on" : "realism.etcs.msg.afb_off").getString(), 3000);
+                }
             }
             case TS_MIN_SPEED, TS_MAX_TILT, TS_TILT_INTENSITY, TS_ACCEL_VALUE ->
                     trainSettingsEditing = true;
@@ -1376,10 +1433,14 @@ public class ETCS {
     private void applyStmMode(StmMode mode) {
         if (!mode.isSelectable()) return;
         if (activeStmMode() != mode) {
+            cancelLevel3Pending();
             TrainSettings updated = currentTrainSettings().copy();
             updated.stmMode = mode;
             // ATO is a CBTC function; switching to any other system drops back to manual.
             if (mode != StmMode.CBTC) updated.atoEnabled = false;
+            // L3 is native-ETCS session state: any control-system switch drops it back to L2
+            // and the driver has to engage it manually again.
+            updated.etcsLevel3 = false;
             // AFB is a global train function and stays engaged across system switches.
             saveTrainSettings(updated);
             ETCSMessages.push("stm", ETCSMessages.Severity.INFO,
@@ -1426,6 +1487,94 @@ public class ETCS {
     /** Safety factor on ATO's own braking distance, and stand-off kept before the stop target. */
     private static final double ATO_BRAKE_SAFETY = 0.95;
     private static final double ATO_STOP_BUFFER_M = 1.0;
+
+    // ------------------------------------------------------------------ ETCS Hybrid Level 3
+
+    /** True when the train is actually running ETCS Hybrid L3: native ETCS with AFB engaged. */
+    private boolean isEtcsLevel3Active(StmMode mode) {
+        if (mode != StmMode.OFF) return false;
+        TrainSettings settings = currentTrainSettings();
+        return settings != null && settings.etcsLevel3 && settings.afbEnabled;
+    }
+
+    /**
+     * Scan range (metres) for ETCS Hybrid L3: the distance at which the displayed 400 km/h
+     * braking curve reaches the ETCS ceiling, plus margin, and never below the LZB range. The
+     * default 4000/zoom range is far too short at high speed: the target of a 400 km/h train
+     * would only enter the scan long after the curve/AFB could still react to it.
+     */
+    private double level3ScanRangeM() {
+        double maxDecel = train.acceleration() * 2.0 * 400.0;
+        if (!(maxDecel > 0.0)) return Lzb.MAX_DISTANCE_M;
+        // calculateAllowedSpeed: allowed = 3 * sqrt(1.8 * maxDecel * distance)
+        double curveRange = (400.0 * 400.0) / (16.2 * maxDecel);
+        return Math.max(Lzb.MAX_DISTANCE_M, curveRange * 1.1 + 500.0);
+    }
+
+    /**
+     * Click on the DMI level marker: proposes switching between ETCS L2 and Hybrid L3. The
+     * switch is never immediate - the message window shows the proposal (ADVISORY border) and
+     * the confirm key is highlighted for 10 seconds; only pressing the confirm key within that
+     * window performs the switch. Clicking the marker again cancels the proposal.
+     */
+    public void proposeEtcsLevel3Toggle() {
+        if (train == null || !activeStmMode().isEtcs() || routeSettingsOpen || cbtcMenuOpen) return;
+        if (level3ConfirmPending) {
+            cancelLevel3Pending();
+            return;
+        }
+        TrainSettings settings = currentTrainSettings();
+        if (settings == null) return;
+        boolean targetL3 = !settings.etcsLevel3;
+        level3ConfirmPending = true;
+        level3ConfirmTarget = targetL3;
+        level3ConfirmDeadlineMs = System.currentTimeMillis() + LEVEL3_CONFIRM_WINDOW_MS;
+        ETCSMessages.push("etcs_level", ETCSMessages.Severity.ADVISORY,
+                Component.translatable(targetL3 ? "realism.etcs.msg.level3_propose"
+                        : "realism.etcs.msg.level2_propose").getString(), LEVEL3_CONFIRM_WINDOW_MS);
+    }
+
+    /** True while a level switch proposal is waiting for the confirm key (confirm key highlight). */
+    public boolean isLevel3ConfirmPending() {
+        if (!level3ConfirmPending) return false;
+        if (!activeStmMode().isEtcs() || System.currentTimeMillis() > level3ConfirmDeadlineMs) {
+            cancelLevel3Pending();
+            return false;
+        }
+        return true;
+    }
+
+    /** Abandons a pending level switch (timeout, second click, menu opened, leaving the cab). */
+    public void cancelLevel3Pending() {
+        if (!level3ConfirmPending) return;
+        level3ConfirmPending = false;
+        ETCSMessages.clear("etcs_level");
+    }
+
+    /**
+     * Confirm key while a level switch is pending: applies the switch inside the 10 second
+     * window. Engaging L3 also engages AFB if it was off (L3 cannot run without AFB).
+     */
+    public boolean confirmLevel3Pending() {
+        if (!isLevel3ConfirmPending()) return false;
+        boolean targetL3 = level3ConfirmTarget;
+        level3ConfirmPending = false;
+        ETCSMessages.clear("etcs_level");
+        if (!activeStmMode().isEtcs()) return false;
+        TrainSettings current = currentTrainSettings();
+        if (current == null) return false;
+        TrainSettings updated = current.copy();
+        boolean afbWasOff = !updated.afbEnabled;
+        updated.etcsLevel3 = targetL3;
+        if (targetL3) updated.afbEnabled = true;
+        saveTrainSettings(updated);
+        String key = targetL3
+                ? (afbWasOff ? "realism.etcs.msg.level3_on_afb" : "realism.etcs.msg.level3_on")
+                : "realism.etcs.msg.level3_off";
+        ETCSMessages.push("etcs_level", ETCSMessages.Severity.INFO,
+                Component.translatable(key).getString(), 3000);
+        return true;
+    }
 
     /**
      * Highest speed (km/h) from which ATO can still stop before the stop target at
@@ -1580,6 +1729,7 @@ public class ETCS {
             closeCbtcMenu();
             return;
         }
+        cancelLevel3Pending();
         // The CBTC menu and the ETCS settings pages are mutually exclusive.
         routeSettingsOpen = false;
         routeSettingsPage = 0;

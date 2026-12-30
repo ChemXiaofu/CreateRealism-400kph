@@ -81,11 +81,41 @@ public class RealismConfig {
         }
     }
 
+    // Server Config (per-world, synced by the server on Forge)
+    public static class Server {
+        public final ForgeConfigSpec.DoubleValue etcsVssLengthM;
+
+        Server(ForgeConfigSpec.Builder builder) {
+            builder.push("etcs");
+            etcsVssLengthM = builder.comment("ETCS Hybrid Level 3 virtual sub-section (VSS) length in metres (minimum 50).",
+                            "A train-occupied block is split into virtual sub-sections of this length anchored at the",
+                            "block entry signal; the end of authority moves to the first virtual sub-section occupied",
+                            "by the preceding train.")
+                    .defineInRange("VSS Length (m)", 50.0, 50.0, 500.0);
+            builder.pop();
+        }
+    }
+
     public static final ForgeConfigSpec COMMON_SPEC;
     public static final Common COMMON;
 
     public static final ForgeConfigSpec CLIENT_SPEC;
     public static final Client CLIENT;
+
+    public static final ForgeConfigSpec SERVER_SPEC;
+    public static final Server SERVER;
+
+    /**
+     * ETCS Hybrid L3 virtual sub-section length in metres. Falls back to the minimum of 50 m
+     * when the server config is not available (e.g. outside a running server).
+     */
+    public static double etcsVssLengthM() {
+        try {
+            return SERVER.etcsVssLengthM.get();
+        } catch (RuntimeException e) {
+            return 50.0;
+        }
+    }
 
     // NOTE: CLIENT_SPEC is only registered on the physical client. Reading any CLIENT
     // value from code that can also run on a dedicated server throws
@@ -100,5 +130,9 @@ public class RealismConfig {
         ForgeConfigSpec.Builder clientBuilder = new ForgeConfigSpec.Builder();
         CLIENT = new Client(clientBuilder);
         CLIENT_SPEC = clientBuilder.build();
+
+        ForgeConfigSpec.Builder serverBuilder = new ForgeConfigSpec.Builder();
+        SERVER = new Server(serverBuilder);
+        SERVER_SPEC = serverBuilder.build();
     }
 }
