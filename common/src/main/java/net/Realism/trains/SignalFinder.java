@@ -99,8 +99,10 @@ public class SignalFinder {
         if (train.graph == null)
             return result;
 
-        final HybridL3.Scout hybridScout = !movingBlock && hybridVssM > 0.0
-                ? new HybridL3.Scout(train, hybridVssM) : null;
+        final HybridL3.Presence l3Presence = !movingBlock && hybridVssM > 0.0
+                ? new HybridL3.Presence(train) : null;
+        final HybridL3.Scout hybridScout = l3Presence != null
+                ? new HybridL3.Scout(l3Presence, hybridVssM) : null;
         // Create a signal scout starting at appropriate point based on direction
         TravellingPoint scout = movingBlock ? new MovingBlock.Scout(train)
                 : (hybridScout != null ? hybridScout : new TravellingPoint());
@@ -243,6 +245,37 @@ public class SignalFinder {
                 });
         double actualMaxDistance = Math.abs(maxDistance);
         double stopDistance = Math.abs(distanceTraveled);
+
+        // Hybrid L3: once the train is inside the occupied block, the entry signal that anchors
+        // the virtual sub-sections is behind it and the signal-anchored refinement above can no
+        // longer see it (the next signal ahead belongs to the next block and is usually clear),
+        // so the target would vanish as soon as the train passes the entry signal. Probe the
+        // current block up to the next signal for a train ahead; if one is found, re-align the
+        // virtual grid to the entry signal found by a short backward scan and use the start of
+        // the sub-section holding that train's tail as the stop target.
+        double inBlockTarget = Double.NaN;
+        if (hybridScout != null) {
+            HybridL3.Probe probe = new HybridL3.Probe(l3Presence);
+            probe.node1 = startPoint.node1;
+            probe.node2 = startPoint.node2;
+            probe.edge = startPoint.edge;
+            probe.position = startPoint.position;
+            TravellingPoint.ITrackSelector probeFallback = probe.steer(steerDirection, new Vec3(0, 1, 0));
+            TravellingPoint.ITrackSelector probeSelector = guidance != null && !guidance.path.isEmpty()
+                    ? followPath(guidance.path, probeFallback) : probeFallback;
+            probe.travel(train.graph, maxDistance, probeSelector,
+                    (d, couple) -> couple.getFirst() instanceof SignalBoundary,
+                    (d, edge) -> { });
+            double ahead = probe.trainDistance();
+            if (!Double.isNaN(ahead)) {
+                double behind = previousSignalDistance(train, startPoint, isMovingBackward, steerDirection);
+                if (!Double.isNaN(behind)) {
+                    double target = Math.floor((ahead + behind) / hybridVssM) * hybridVssM - behind;
+                    inBlockTarget = Math.max(0.0, target);
+                }
+            }
+        }
+
         if (movingBlock && scout instanceof MovingBlock.Scout movingScout) {
             // The travel stops at the edge where the other train was found; when its guard point
             // lies on an earlier edge, the true distance to the guard is shorter than the
@@ -275,11 +308,17 @@ public class SignalFinder {
                 }
                 stopDistance = movingScout.blockedByTrain() ? target : Math.min(stopDistance, target);
             }
-        } else if (hybridScout != null && hybridScout.hasAnchor()) {
+        } else if (hybridScout != null) {
             // Hybrid L3: the stop target is the start of the first virtual sub-section
             // occupied by the preceding train, or the anchor signal when the train was not
-            // found before the next signal (falls back to fixed-block behaviour).
-            stopDistance = Math.min(stopDistance, hybridScout.stopDistanceFromStart());
+            // found before the next signal (falls back to fixed-block behaviour). The in-block
+            // probe covers the same rule once the train has passed the entry signal.
+            if (hybridScout.hasAnchor()) {
+                stopDistance = Math.min(stopDistance, hybridScout.stopDistanceFromStart());
+            }
+            if (!Double.isNaN(inBlockTarget)) {
+                stopDistance = Math.min(stopDistance, inBlockTarget);
+            }
         }
         if (stopDistance < actualMaxDistance - 0.1){
             // Track ended before maxDistance - add artificial red signal at track end
@@ -287,6 +326,35 @@ public class SignalFinder {
         }
 
         return result;
+    }
+
+    /** How far behind the train the Hybrid L3 scan looks for the entry signal of its block. */
+    private static final double HYBRID_L3_PREV_SIGNAL_RANGE_M = 4000.0;
+
+    /**
+     * Distance (metres, positive) from the train front back to the nearest signal along the
+     * track, or NaN when none is found within the search range. Used by Hybrid L3 to re-align
+     * the virtual sub-section grid after the train has passed the block entry signal.
+     */
+    private static double previousSignalDistance(Train train, TravellingPoint startPoint, boolean isMovingBackward,
+                                                 TravellingPoint.SteerDirection steerDirection) {
+        TravellingPoint back = new TravellingPoint();
+        back.node1 = startPoint.node1;
+        back.node2 = startPoint.node2;
+        back.edge = startPoint.edge;
+        back.position = startPoint.position;
+        TravellingPoint.ITrackSelector selector = back.steer(steerDirection, new Vec3(0, 1, 0));
+        double[] found = { Double.NaN };
+        back.travel(train.graph, (isMovingBackward ? 1 : -1) * HYBRID_L3_PREV_SIGNAL_RANGE_M, selector,
+                (distance, couple) -> {
+                    if (couple.getFirst() instanceof SignalBoundary) {
+                        found[0] = Math.abs(distance);
+                        return true;
+                    }
+                    return false;
+                },
+                (distance, edge) -> { });
+        return found[0];
     }
 
     /**

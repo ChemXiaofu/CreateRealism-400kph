@@ -32,16 +32,21 @@ import java.util.Map;
  * the scan reaches the next signal without finding it and falls back to the entry signal as
  * the stop target - the same behaviour as fixed block. There is no extra safety margin: the
  * virtual sub-section boundary itself is the stand-off, as in the real Hybrid L3 concept.
+ * <p>
+ * Once the train has passed that entry signal it is inside the occupied block and the signal
+ * is behind it, so the forward scan no longer sees it. A {@link Probe} keeps supervising the
+ * same virtual grid from inside the block: it looks ahead within the current block up to the
+ * next signal and the grid is re-aligned to the entry signal found by scanning backwards.
  */
 public final class HybridL3 {
     private HybridL3() {}
 
     /**
      * Snapshot of every other train's carriage end points, indexed by the edge they sit on.
-     * Positions are stored in that edge's own coordinate system; the scout mirrors them when
+     * Positions are stored in that edge's own coordinate system; searches mirror them when
      * the point sits on the reverse directional edge.
      */
-    private static final class Presence {
+    static final class Presence {
         private final Map<TrackEdge, List<Double>> points = new HashMap<>();
 
         Presence(Train self) {
@@ -70,6 +75,9 @@ public final class HybridL3 {
         }
     }
 
+    /** Stop coordinate on the current edge and the matching distance from the scan start. */
+    record Obstacle(double edgePosition, double distanceFromStart) {}
+
     /**
      * Travelling point used by the ETCS Hybrid L3 scan. Until the listener starts a refinement
      * it behaves exactly like a plain {@link TravellingPoint}. Once refining, it stops the
@@ -89,7 +97,11 @@ public final class HybridL3 {
         private double nearestTrainDistance = Double.NaN;
 
         public Scout(Train self, double vss) {
-            this.presence = new Presence(self);
+            this(new Presence(self), vss);
+        }
+
+        Scout(Presence presence, double vss) {
+            this.presence = presence;
             this.vss = vss;
         }
 
@@ -138,70 +150,109 @@ public final class HybridL3 {
                     prevPos, totalDistance);
             if (signalStop != null) return signalStop;
             if (!isRefining() || edge == null) return null;
-            Obstacle obstacle = findObstacle(graph, forward, prevPos, totalDistance);
+            Obstacle obstacle = findObstacle(presence, graph, edge, node1, node2, forward, prevPos,
+                    position, totalDistance, anchorDistance);
             if (obstacle == null) return null;
             blockedByTrain = true;
-            nearestTrainDistance = obstacle.distanceFromStart;
-            return obstacle.edgePosition;
+            nearestTrainDistance = obstacle.distanceFromStart();
+            return obstacle.edgePosition();
+        }
+    }
+
+    /**
+     * Travelling point for the Hybrid L3 in-block probe. Starting from the front of the train
+     * it travels along the route and stops at the first of: a signal on the way (reported as a
+     * normal signal stop) or another train's end point inside the current block (recorded in
+     * {@link #trainDistance()}). Unlike the main scout the obstacle is checked on every edge
+     * from the start, and an obstacle before a signal on the same edge wins over the signal.
+     */
+    static final class Probe extends TravellingPoint {
+        private final Presence presence;
+        private double trainDistance = Double.NaN;
+
+        Probe(Presence presence) {
+            this.presence = presence;
         }
 
-        /** Stop coordinate on the current edge and the matching distance from the scan start. */
-        private record Obstacle(double edgePosition, double distanceFromStart) {}
-
-        /**
-         * Nearest point of another train inside the portion of the current edge traversed by
-         * this step, ignoring anything at or before the anchor signal. Returns null when the
-         * traversed portion holds no such point.
-         */
-        private Obstacle findObstacle(TrackGraph graph, boolean forward, double prevPos, double totalDistance) {
-            double length = edge.getLength();
-            if (!(length > 0)) return null;
-            double from = forward ? prevPos : position;
-            double to = forward ? position : prevPos;
-            double lo = Math.max(0.0, Math.min(from, to));
-            double hi = Math.min(length, Math.max(from, to));
-            if (hi < lo) return null;
-
-            TrackEdge reverse = reverseEdge(graph);
-            double[] best = { forward ? Double.POSITIVE_INFINITY : Double.NEGATIVE_INFINITY };
-            search(best, presence.onEdge(edge), forward, 0.0, lo, hi, totalDistance, length);
-            search(best, presence.onEdge(reverse), forward, length, lo, hi, totalDistance, length);
-            double coord = best[0];
-            if (forward ? coord == Double.POSITIVE_INFINITY : coord == Double.NEGATIVE_INFINITY) return null;
-            if (forward ? coord > to : coord < from) return null;
-            double distanceFromStart = forward ? totalDistance + coord : totalDistance + (length - coord);
-            return new Obstacle(Math.max(lo, Math.min(hi, coord)), Math.max(0.0, distanceFromStart));
+        /** Distance from the scan start to the nearest other-train point ahead, or NaN. */
+        double trainDistance() {
+            return trainDistance;
         }
 
-        /**
-         * Folds one edge's stored point coordinates into the nearest obstacle coordinate inside
-         * the traversed segment [lo, hi]. A non-zero {@code mirror} means the points live on
-         * the reverse edge and are mirrored into this edge's coordinate system as
-         * {@code mirror - p}. Points whose distance from the scan start lies at or behind the
-         * anchor signal (already passed) are ignored.
-         */
-        private void search(double[] best, List<Double> coords, boolean forward, double mirror,
-                            double lo, double hi, double totalDistance, double length) {
-            if (coords == null) return;
-            for (double raw : coords) {
-                double c = mirror > 0 ? mirror - raw : raw;
-                if (c < lo - 1e-9 || c > hi + 1e-9) continue;
-                double distanceFromStart = forward ? totalDistance + c : totalDistance + (length - c);
-                if (distanceFromStart < anchorDistance - 1e-7) continue;
-                if (forward) {
-                    if (c < best[0]) best[0] = c;
-                } else {
-                    if (c > best[0]) best[0] = c;
-                }
+        @Override
+        protected Double edgeTraversedFrom(TrackGraph graph, boolean forward,
+                                           IEdgePointListener edgePointListener, ITurnListener turnListener,
+                                           double prevPos, double totalDistance) {
+            Double signalStop = super.edgeTraversedFrom(graph, forward, edgePointListener, turnListener,
+                    prevPos, totalDistance);
+            if (edge == null) return signalStop;
+            Obstacle obstacle = findObstacle(presence, graph, edge, node1, node2, forward, prevPos,
+                    position, totalDistance, 0.0);
+            if (obstacle == null) return signalStop;
+            boolean obstacleFirst = signalStop == null
+                    || (forward ? obstacle.edgePosition() < signalStop : obstacle.edgePosition() > signalStop);
+            if (!obstacleFirst) return signalStop;
+            trainDistance = obstacle.distanceFromStart();
+            return obstacle.edgePosition();
+        }
+    }
+
+    /**
+     * Nearest point of another train inside the portion of the current edge traversed by this
+     * step, ignoring points whose distance from the scan start is below {@code minDistance}.
+     * Returns null when the traversed portion holds no such point.
+     */
+    static Obstacle findObstacle(Presence presence, TrackGraph graph, TrackEdge edge,
+                                 TrackNode node1, TrackNode node2, boolean forward,
+                                 double prevPos, double position, double totalDistance,
+                                 double minDistance) {
+        double length = edge.getLength();
+        if (!(length > 0)) return null;
+        double from = forward ? prevPos : position;
+        double to = forward ? position : prevPos;
+        double lo = Math.max(0.0, Math.min(from, to));
+        double hi = Math.min(length, Math.max(from, to));
+        if (hi < lo) return null;
+
+        TrackEdge reverse = reverseEdge(graph, edge, node1, node2);
+        double[] best = { forward ? Double.POSITIVE_INFINITY : Double.NEGATIVE_INFINITY };
+        search(best, presence.onEdge(edge), forward, 0.0, lo, hi, totalDistance, length, minDistance);
+        search(best, presence.onEdge(reverse), forward, length, lo, hi, totalDistance, length, minDistance);
+        double coord = best[0];
+        if (forward ? coord == Double.POSITIVE_INFINITY : coord == Double.NEGATIVE_INFINITY) return null;
+        if (forward ? coord > to : coord < from) return null;
+        double distanceFromStart = forward ? totalDistance + coord : totalDistance + (length - coord);
+        return new Obstacle(Math.max(lo, Math.min(hi, coord)), Math.max(0.0, distanceFromStart));
+    }
+
+    /**
+     * Folds one edge's stored point coordinates into the nearest obstacle coordinate inside
+     * the traversed segment [lo, hi]. A non-zero {@code mirror} means the points live on
+     * the reverse edge and are mirrored into this edge's coordinate system as
+     * {@code mirror - p}.
+     */
+    private static void search(double[] best, List<Double> coords, boolean forward, double mirror,
+                               double lo, double hi, double totalDistance, double length,
+                               double minDistance) {
+        if (coords == null) return;
+        for (double raw : coords) {
+            double c = mirror > 0 ? mirror - raw : raw;
+            if (c < lo - 1e-9 || c > hi + 1e-9) continue;
+            double distanceFromStart = forward ? totalDistance + c : totalDistance + (length - c);
+            if (distanceFromStart < minDistance - 1e-7) continue;
+            if (forward) {
+                if (c < best[0]) best[0] = c;
+            } else {
+                if (c > best[0]) best[0] = c;
             }
         }
+    }
 
-        private TrackEdge reverseEdge(TrackGraph graph) {
-            if (graph == null || node1 == null || node2 == null) return null;
-            Map<TrackNode, TrackEdge> from = graph.getConnectionsFrom(node2);
-            if (from == null) return null;
-            TrackEdge reverse = from.get(node1);
-            return reverse == edge ? null : reverse;
-        }
+    private static TrackEdge reverseEdge(TrackGraph graph, TrackEdge edge, TrackNode node1, TrackNode node2) {
+        if (graph == null || node1 == null || node2 == null) return null;
+        Map<TrackNode, TrackEdge> from = graph.getConnectionsFrom(node2);
+        if (from == null) return null;
+        TrackEdge reverse = from.get(node1);
+        return reverse == edge ? null : reverse;
     }
 }
