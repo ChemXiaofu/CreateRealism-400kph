@@ -23,7 +23,7 @@ public class TrainSettings {
     /** CBTC ATO (automatic train operation) engaged. */
     public boolean atoEnabled = false;
     /** CBTC block system: true = moving block (移动闭塞), false = quasi-moving block (准移动闭塞). */
-    public boolean cbtcMovingBlock = true;
+    public boolean cbtcMovingBlock = false;
     /** CBTC moving-block safety margin in metres; 0 = automatic (2 carriage lengths). */
     public double cbtcMarginM = 0.0;
     /** Show the ahead track schematic strip under the CBTC DMI (off by default). */
@@ -143,7 +143,7 @@ public class TrainSettings {
         settings.as = accelerationSetting.valueOf(tag.getString("AccelerationSetting"));
         settings.stmMode = StmMode.fromString(tag.getString("StmMode"));
         settings.atoEnabled = tag.getBoolean("AtoEnabled");
-        settings.cbtcMovingBlock = !tag.contains("CbtcMovingBlock") || tag.getBoolean("CbtcMovingBlock");
+        settings.cbtcMovingBlock = tag.contains("CbtcMovingBlock") && tag.getBoolean("CbtcMovingBlock");
         settings.cbtcMarginM = tag.getDouble("CbtcMarginM");
         settings.cbtcShowSchematic = tag.contains("CbtcShowSchematic") && tag.getBoolean("CbtcShowSchematic");
         settings.afbEnabled = tag.contains("AfbEnabled") && tag.getBoolean("AfbEnabled");

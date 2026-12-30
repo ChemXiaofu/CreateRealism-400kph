@@ -633,7 +633,7 @@ public class ETCS {
     /** CBTC's own settings menu overlay; independent from the ETCS settings pages. */
     private void renderCbtcMenu(GuiGraphics graphics, int xPos, int yPos) {
         TrainSettings settings = currentTrainSettings();
-        boolean movingBlock = settings == null || settings.cbtcMovingBlock;
+        boolean movingBlock = settings != null && settings.cbtcMovingBlock;
         boolean marginAuto = settings == null || settings.cbtcMarginM <= 0;
         double effectiveMargin = MovingBlock.marginFor(train);
         double autoMargin = MovingBlock.autoMargin(train);
@@ -1721,7 +1721,7 @@ public class ETCS {
     /** True while CBTC uses moving block; false means quasi-moving block (fixed block boundaries). */
     public boolean isCbtcMovingBlockEnabled() {
         TrainSettings settings = currentTrainSettings();
-        return settings == null || settings.cbtcMovingBlock;
+        return settings != null && settings.cbtcMovingBlock;
     }
 
     /** True when the ahead track schematic strip under the CBTC DMI is enabled (default off). */
